@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import { ArrowRight, Play, X } from "lucide-react";
 
 // A one-time invitation for first-time visitors to watch the how-it-works tour.

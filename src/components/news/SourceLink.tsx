@@ -1,6 +1,6 @@
 "use client";
 
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import { ArrowUpRight } from "lucide-react";
 
 /** Outbound link to the official source, with a funnel event. */

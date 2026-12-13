@@ -1,5 +1,23 @@
+import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
+
+// Redis calls on the public photo, map and analytics routes (the limiters used through limitFailOpen(),
+// withinDailyBudget() and withTimeout()) give up after this long and let the request through, so a
+// slow (not just a down) Redis cannot stall them. The Upstash client retries on its own, which is why
+// a plain try/catch is not enough. The generation lock and the per-user limiters of the paid routes are
+// not bounded this way: they fail closed.
+const LIMIT_TIMEOUT_MS = 1000;
+
+/** Rejects if `work` takes longer than `ms` (the work itself is not cancelled). */
+export async function withTimeout<T>(work: Promise<T>, ms = LIMIT_TIMEOUT_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("timeout")), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export const redis = new Redis({
   url:   process.env.UPSTASH_REDIS_REST_URL!,
@@ -14,7 +32,7 @@ const ITINERARY_PREFIX =
 
 // 10 generations per user locally, 5 in production, per sliding 1-hour window.
 // Keyed by Clerk userId (authenticated) or IP address (unauthenticated).
-// Unauthenticated requests with no x-forwarded-for header are rejected at the
+// Unauthenticated requests with no client IP are rejected at the
 // route level before reaching this limiter — no shared "anonymous" bucket.
 export const ratelimit = new Ratelimit({
   redis,
@@ -48,7 +66,7 @@ export const tripsRatelimit = new Ratelimit({
 
 // 3 support tickets per IP per sliding 1-hour window.
 // Public unauthenticated endpoint — IP-keyed to prevent spam bot submissions.
-// No shared "anonymous" bucket — missing x-forwarded-for is rejected at the route level.
+// No shared "anonymous" bucket — a missing client IP is rejected at the route level.
 export const supportRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(3, "1 h"),
@@ -66,18 +84,58 @@ export const photoRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(120, "1 h"),
   analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:photo",
 });
 
+// Same one-line JSON shape as src/lib/log.ts. Written inline because the scripts/ tests load this
+// file directly, and Node cannot resolve the "@/" alias (or extensionless relative imports) there.
+function warn(name: string, fields: Record<string, unknown>): void {
+  console.log(JSON.stringify({ ...fields, level: "warn", msg: name, name, ts: new Date().toISOString() }));
+}
+
 // ─── Client IP ────────────────────────────────────────────────────────────────
-// Vercel sets x-real-ip and x-forwarded-for from the connecting client and
-// overwrites client-supplied values. x-forwarded-for can be a list
-// ("client, proxy1, …"); the first entry is the client.
-export function getClientIp(headers: Headers): string | null {
-  const real = headers.get("x-real-ip")?.trim();
-  if (real) return normalizeIp(real);
-  const first = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-  return first ? normalizeIp(first) : null;
+// In production the app only accepts traffic from CloudFront, which sets CloudFront-Viewer-Address
+// from the real connection. That is the only header trusted there: x-forwarded-for is
+// client-controlled, so ignoring it keeps a spoofed value from choosing the limiter key. Outside
+// production (local dev, no proxy) x-forwarded-for's first entry is used so the app stays testable.
+//
+// ALLOW_UNTRUSTED_CLIENT_IP=true extends that fallback to NODE_ENV=production (and uses 127.0.0.1
+// when there is no header at all) so a local `docker run` can be smoke-tested without CloudFront.
+// It must NEVER be set in a deployed environment; instrumentation.ts logs a warning if it is.
+export function getClientIp(headers: Headers, path?: string): string | null {
+  // A repeated header arrives comma-joined; the first entry is the one CloudFront wrote.
+  const viewer = headers.get("cloudfront-viewer-address")?.split(",")[0].trim();
+  if (viewer) {
+    const ip = parseViewerAddress(viewer);
+    if (ip) return normalizeIp(ip);
+  } else if (process.env.NODE_ENV !== "production" || process.env.ALLOW_UNTRUSTED_CLIENT_IP === "true") {
+    const first = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (first && isIP(first)) return normalizeIp(first);
+    return process.env.ALLOW_UNTRUSTED_CLIENT_IP === "true" ? "127.0.0.1" : null;
+  }
+  warnClientIpMissing(path);
+  return null;
+}
+
+// CloudFront sends "203.0.113.9:44321" or "[2001:db8::1]:44321"; accept those, a bare address, and
+// an unbracketed IPv6 with a trailing port. A value that is already a valid address is never
+// stripped (so a bare IPv6 such as "2001:db8::1:443" is not mistaken for address + port).
+function parseViewerAddress(value: string): string | null {
+  if (isIP(value)) return value;
+  const bracketed = value.match(/^\[([^\]]+)\](?::\d{1,5})?$/);
+  const ip = bracketed ? bracketed[1] : value.replace(/:\d{1,5}$/, "");
+  return isIP(ip) ? ip : null;
+}
+
+// A production request with no usable client IP means the proxy is misconfigured. Say so, but at
+// most once a minute per process so a flood of such requests cannot flood the log.
+let lastIpWarning = 0;
+function warnClientIpMissing(path?: string): void {
+  const now = Date.now();
+  if (now - lastIpWarning < 60_000) return;
+  lastIpWarning = now;
+  warn("client_ip_missing", { path });
 }
 
 // A single IPv6 customer normally controls a whole /64, i.e. billions of addresses, so keying a
@@ -106,17 +164,45 @@ export function normalizeIp(ip: string): string {
   return groups.slice(0, 4).map((g) => g.padStart(4, "0")).join(":") + "::/64";
 }
 
+// For low-risk public routes (analytics, photo and map proxies): if Redis is unreachable, let the
+// request through instead of failing it, and say so in the log (at most once a minute per process).
+// Routes that spend real money per call (generation, support) keep failing closed.
+// Upstash reports its own timeout as success:true with reason "timeout" (nothing was counted), which is
+// the same outage seen from the other side, so it is logged the same way.
+let lastLimiterWarning = 0;
+function warnLimiterUnavailable(reason: string): void {
+  const now = Date.now();
+  if (now - lastLimiterWarning < 60_000) return;
+  lastLimiterWarning = now;
+  warn("ratelimit_unavailable", { reason });
+}
+
+export async function limitFailOpen(limiter: Ratelimit, key: string): Promise<boolean> {
+  try {
+    const result = await limiter.limit(key);
+    if (result.reason === "timeout") warnLimiterUnavailable("timeout");
+    return result.success;
+  } catch (err) {
+    warnLimiterUnavailable(err instanceof Error ? err.name : "unknown");
+    return true;
+  }
+}
+
 // ─── Global daily spend ceiling ───────────────────────────────────────────────
 // Per-IP limits stop one caller; this stops many callers (botnets, rotating addresses) from
 // running up the Anthropic or Google bill. A plain per-day counter in Redis: returns false
 // once `max` calls have been used today (UTC). Fails OPEN if Redis is unreachable so a Redis
-// outage cannot take the product down; the per-IP limits still apply.
+// outage cannot take the product down. While Redis is down the per-IP limits of the photo and map
+// proxies fail open too, so neither protects them then: keep a quota cap on MAPS_SERVER_KEY in Google
+// Cloud as the backstop (docs/aws-infra-requirements.md).
 export async function withinDailyBudget(name: string, max: number): Promise<boolean> {
   try {
     const key = `travalbee:daily:${name}:${new Date().toISOString().slice(0, 10)}`;
-    const used = await redis.incr(key);
-    if (used === 1) await redis.expire(key, 60 * 60 * 26);
-    return used <= max;
+    return await withTimeout((async () => {
+      const used = await redis.incr(key);
+      if (used === 1) await redis.expire(key, 60 * 60 * 26);
+      return used <= max;
+    })());
   } catch {
     return true;
   }
@@ -138,6 +224,15 @@ export const bookingLinkRatelimit = new Ratelimit({
   prefix:    "travalbee:booklink",
 });
 
+// 60 analytics events per IP per sliding 1-minute window (public, unauthenticated /api/events).
+export const eventsRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(60, "1 m"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:events",
+});
+
 // 10 checkout sessions per user per hour.
 export const checkoutRatelimit = new Ratelimit({
   redis,
@@ -149,7 +244,7 @@ export const checkoutRatelimit = new Ratelimit({
 // ─── One generation at a time ─────────────────────────────────────────────────
 // Prevents parallel generations from the same user or guest racing past the
 // quota check. Expires on its own if the function is killed before releasing.
-const GENERATION_LOCK_TTL_S = 300; // > route maxDuration (290 s)
+const GENERATION_LOCK_TTL_S = 300; // > longest generation (stream runs up to ~290 s)
 
 export async function acquireGenerationLock(identity: string): Promise<boolean> {
   const result = await redis.set(`travalbee:generation-lock:${identity}`, "1", {
@@ -170,5 +265,6 @@ export const staticmapRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(30, "1 h"),
   analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:staticmap",
 });

@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import type { Prisma } from "@prisma/client";
-import * as Sentry from "@sentry/nextjs";
+import { logEvent, reportError } from "@/lib/log";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
 import { PREMIUM_MONTHLY_CREDITS, freeCreditsRemaining } from "@/lib/credits";
@@ -38,8 +38,7 @@ export function hasPremiumStatus(status: string): boolean {
 
 function reportUnlinked(kind: string, stripeId: string) {
   // Not retryable — the object carries no way back to a TravalBee user. Alert and move on.
-  console.error(`[billing] ${kind} ${stripeId} has no linked TravalBee user`);
-  Sentry.captureMessage(`Stripe ${kind} ${stripeId} has no linked TravalBee user`, "error");
+  reportError(new Error(`Stripe ${kind} ${stripeId} has no linked TravalBee user`), { where: "billing" });
 }
 
 /** Clerk userId for a Stripe object: metadata first, then our customer link, then the Stripe customer. */
@@ -264,7 +263,7 @@ export async function prepareDispute(dispute: Stripe.Dispute): Promise<BillingWr
     ? await prisma.invoice.findUnique({ where: { id: invoiceId }, select: { userId: true } })
     : null;
 
-  Sentry.captureMessage(`Stripe dispute ${dispute.id} is ${dispute.status} (${dispute.reason})`, "warning");
+  logEvent("stripe_dispute", { disputeId: dispute.id, status: dispute.status, reason: dispute.reason }, "warn");
 
   const data = {
     userId:    invoice?.userId ?? null,

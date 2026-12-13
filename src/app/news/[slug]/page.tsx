@@ -11,19 +11,15 @@ import NewsCard from "@/components/news/NewsCard";
 import NewsNote from "@/components/news/NewsNote";
 import SiteFooter from "@/components/SiteFooter";
 import SourceLink from "@/components/news/SourceLink";
-import { NEWS_COUNTRIES, countryBySlug } from "@/lib/news/countries";
+import { countryBySlug } from "@/lib/news/countries";
 import { planHrefFor } from "@/lib/news/plan";
-import { getAdvisory, getFeedChecks, getLevelChanges, getNews } from "@/lib/news/query";
+import { getAdvisory, getFeedChecks, getLevelChanges, getNewsResult } from "@/lib/news/query";
 import { formatNewsDate, splitNews } from "@/lib/news/types";
 
-// The popular countries are pre-built; every other country is rendered on first visit and then
-// cached, refreshed hourly (and when the daily ingest runs for the popular ones).
-export const revalidate = 3600;
-export const dynamicParams = true;
-
-export function generateStaticParams() {
-  return NEWS_COUNTRIES.map((c) => ({ slug: c.slug }));
-}
+// Rendered on every request from the database. Nothing is built ahead of time (the image build has no
+// database, and a pre-built page would stay stale across daily ingests); CloudFront caches the
+// response for an hour instead, via the Cache-Control header set in next.config.mjs.
+export const dynamic = "force-dynamic";
 
 export function generateMetadata({ params }: { params: { slug: string } }): Metadata {
   const country = countryBySlug(params.slug);
@@ -43,13 +39,17 @@ export default async function CountryNewsPage({ params }: { params: { slug: stri
   const country = countryBySlug(params.slug);
   if (!country) notFound();
 
-  const [advisory, canada, all, checks, changes] = await Promise.all([
+  const [advisory, canada, { items: all, failed }, checks, changes] = await Promise.all([
     getAdvisory(country.code),
     getAdvisory(country.code, "canada"),
-    getNews({ countryCode: country.code, limit: 60 }),
+    getNewsResult({ countryCode: country.code, limit: 60 }),
     getFeedChecks(),
     getLevelChanges(country.code),
   ]);
+  // An unavailable database must not look like "no updates", and the page must not be cached while
+  // it is down: throwing ends in a 500 (never stored by CloudFront) and shows src/app/news/error.tsx.
+  if (failed) throw new Error("Travel news could not be loaded");
+
   const { alerts, latest: updates, history } = splitNews(all);
   const latestFcdo = all.find((i) => i.source === "fcdo" && !i.superseded);
 

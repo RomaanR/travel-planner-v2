@@ -10,7 +10,8 @@ Errors go to Sentry and page analytics to Vercel Analytics. The owner wants one 
 ## Decision
 - Structured JSON logs to CloudWatch Logs through a single `reportError()` helper, with metric filters, alarms and a dashboard.
 - Traces through X-Ray using an ADOT sidecar.
-- Replace `@vercel/analytics` with a small analytics wrapper. Browser-side capture through CloudWatch RUM is optional (open decision D6).
+- Replace `@vercel/analytics` with a small analytics wrapper.
+- **No browser-side capture (CloudWatch RUM rejected, owner decision D6, 2026-12-13).** Server-side logging only; revisit if browser-only failures cannot be explained from server logs.
 - Remove Sentry once CloudWatch alarms are verified on production.
 
 ## Consequences

@@ -2,11 +2,14 @@ import { Webhook } from "svix";
 import { headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import { deleteUserData } from "@/lib/accountDeletion";
+import { readBodyLimited } from "@/lib/readBody";
 
 // Clerk sends webhook events signed with a secret via Svix.
 // user.created → create the UserProfile row.
 // user.deleted → remove the user's personal data (see src/lib/accountDeletion.ts).
 export const runtime = "nodejs";
+
+const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
 
 export async function POST(req: Request) {
   const WEBHOOK_SECRET = process.env.CLERK_WEBHOOK_SECRET;
@@ -24,7 +27,9 @@ export async function POST(req: Request) {
     return new Response("Missing svix headers", { status: 400 });
   }
 
-  const body = await req.text(); // raw body required for svix signature check
+  // Raw body is required for the svix signature check; Clerk events are a few KB, so cap it.
+  const body = await readBodyLimited(req, MAX_WEBHOOK_BODY_BYTES);
+  if (body === null) return new Response("Payload too large", { status: 413 });
 
   const wh = new Webhook(WEBHOOK_SECRET);
   let evt: { type: string; data: { id: string } };

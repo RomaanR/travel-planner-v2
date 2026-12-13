@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { BACK_PILL } from "@/lib/ui";
 import { useRouter } from "next/navigation";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import Navbar from "@/components/Navbar";
 import CurationForm from "@/components/CurationForm";
 import TailorForm from "@/components/TailorForm";
