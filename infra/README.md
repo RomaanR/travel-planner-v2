@@ -1,0 +1,34 @@
+# TravalBee infrastructure (Terraform)
+
+Modular layout. Roots compose reusable modules; modules never configure the provider.
+
+```
+infra/
+  bootstrap/        S0 root: state bucket, audit trail, budget. Local state, applied once.
+  modules/
+    state-backend/  private versioned S3 bucket for Terraform state
+    audit/          CloudTrail + log bucket + Access Analyzer
+    cost-guardrails/ tag-scoped budget + cost-anomaly alerts
+  envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
+```
+
+Modules planned for `envs/prod` (S2): `network`, `ecr`, `alb`, `ecs-service`, `cloudfront-waf`,
+`dns`, `secrets`, `observability`, `ses`, `bedrock-access`, `scheduler-crons`, `github-oidc`.
+
+## Rules
+
+- Region: **us-east-2** for workloads. The OpsisX organization policy allows only global services in
+  us-east-1 (CloudFront certificate, WAF, Route 53, IAM), so use a provider alias for those.
+- Every resource is tagged `Project=travalbee` through provider `default_tags` and named `travalbee-*`.
+  The account is shared with other OpsisX products; never touch their resources.
+- No secrets in code or in `*.tfvars` committed to git. Pass sensitive inputs with `-var`.
+- Pin provider versions; commit `.terraform.lock.hcl`; run `terraform fmt` and `validate` before every PR.
+
+## Apply the bootstrap
+
+```
+cd infra/bootstrap
+terraform init
+terraform plan -var alert_email=<mailbox> -out=tfplan
+terraform apply tfplan
+```

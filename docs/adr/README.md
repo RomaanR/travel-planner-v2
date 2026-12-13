@@ -8,7 +8,7 @@ Format: lightweight [MADR](https://adr.github.io/madr/). One decision per file, 
 |---|---|---|
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002](0002-modular-monolith-typescript-nextjs.md) | Modular monolith in TypeScript on Next.js | Proposed |
-| [0003](0003-hosting-platform.md) | Hosting platform: Vercel + Supabase vs AWS | Accepted |
+| [0003](0003-hosting-platform.md) | Hosting platform: Vercel + Supabase vs AWS | Superseded by 0014 |
 | [0004](0004-async-generation-jobs.md) | Generation as durable background jobs | Proposed |
 | [0005](0005-credit-ledger-entitlements.md) | Entitlements via an append-only credit ledger | Proposed |
 | [0006](0006-trip-aggregate-versioning.md) | Trip aggregate with immutable versions | Proposed |
@@ -19,6 +19,10 @@ Format: lightweight [MADR](https://adr.github.io/madr/). One decision per file, 
 | [0011](0011-configuration-as-code-and-secrets.md) | Platform configuration as code and secrets handling | Proposed |
 | [0012](0012-content-agent-approval-workflow.md) | Content agent with human approval | Proposed |
 | [0013](0013-travel-news.md) | Travel news from official sources | Proposed |
+| [0014](0014-host-on-aws-ecs-fargate.md) | Host on AWS: ECS Fargate, one task, ALB and CloudFront | Proposed |
+| [0015](0015-identity-cognito.md) | Identity: Cognito with a UserIdentity mapping table | Proposed |
+| [0016](0016-observability-cloudwatch-xray.md) | Observability: CloudWatch and X-Ray; Sentry removed | Proposed |
+| [0017](0017-llm-bedrock-and-email-ses.md) | LLM through Bedrock with API fallback; email through SES | Proposed |
 
 ## Template
 

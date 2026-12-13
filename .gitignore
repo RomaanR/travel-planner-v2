@@ -60,3 +60,12 @@ public/sw.js.map
 # promo video (Remotion)
 /video/node_modules
 /video/out
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+*.tfvars
+crash.log

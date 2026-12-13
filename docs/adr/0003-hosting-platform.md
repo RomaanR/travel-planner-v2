@@ -1,6 +1,6 @@
 # ADR-0003: Hosting platform — Vercel + Supabase vs AWS
 
-- **Status:** Accepted (2026-10-18)
+- **Status:** Superseded by ADR-0014 (2026-12-13)
 - **Date:** 2026-10-18
 - **Deciders:** Owner (solutions architect)
 
