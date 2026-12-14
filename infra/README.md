@@ -14,10 +14,14 @@ infra/
     ecr/            image repository, immutable tags, scan on push (S2 step 1)
     secrets/        SSM SecureString parameters under /travalbee/prod/*, owner-set or generated (S2 step 2)
     github-oidc/    GitHub OIDC provider + travalbee-github-deploy role (ECR push, ECS rollout) (S2 step 2)
+    alb/            ALB (CloudFront-only, X-Origin-Verify rule), target group, origin.travalbee.com alias (S2 step 3)
+    ecs-service/    cluster travalbee, service travalbee-app (Fargate ARM64), roles, logs, autoscaling (S2 step 3)
+                    The service ignores task_definition: Terraform changes to env/secrets/roles reach it only via a
+                    CI deploy (clone of the latest revision) or a manual `aws ecs update-service`.
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
 ```
 
-Modules still planned for `envs/prod` (S2): `alb`, `ecs-service`, `cloudfront-waf`,
+Modules still planned for `envs/prod` (S2): `cloudfront-waf`,
 `observability`, `bedrock-access`, `scheduler-crons`.
 
 ## Rules

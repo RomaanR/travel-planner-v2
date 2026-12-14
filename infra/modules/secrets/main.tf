@@ -18,15 +18,18 @@
 //     so the value must be known to Terraform. It is low value: it only stops other CloudFront
 //     distributions (the ALB security group admits all of CloudFront) from using the ALB as an origin.
 //     State sits in the private, versioned, SSE-encrypted, TLS-only S3 bucket (modules/state-backend).
-//     CloudFront adds it as X-Origin-Verify and the ALB rule checks it. To rotate: taint
-//     random_password.origin_verify, then accept an overlap (ALB rule matching old and new values) while
-//     CloudFront moves to the new header, then drop the old value.
+//     CloudFront adds it as X-Origin-Verify and the ALB rule checks it. Rotation (two applies, see
+//     docs/aws-infra-requirements.md): apply with -replace=module.secrets.random_password.origin_verify and
+//     -var origin_verify_previous=<old value> (the ALB then accepts old and new while CloudFront switches),
+//     then apply again without the variable.
 //
 // The ECS task execution role reads the parameters with ssm:GetParameters (read_policy_json).
 // The default aws/ssm key needs no extra kms permission for principals allowed to use SSM.
 //
-// Consumers must read CRON_SECRET from SSM at run time (the cron invoker Lambda does); it must not be
-// copied into an environment variable or another Terraform resource.
+// The app container gets CRON_SECRET and ITINERARY_SIGNING_SECRET through ECS `secrets` valueFrom, which
+// resolves the parameter at task start and keeps the value out of Terraform state. Only the cron invoker
+// Lambda must read CRON_SECRET from SSM at run time; it must not be copied into a Lambda environment
+// variable or any other Terraform resource, because that would put it in state.
 
 variable "path_prefix" {
   description = "Parameter path prefix, without a trailing slash."

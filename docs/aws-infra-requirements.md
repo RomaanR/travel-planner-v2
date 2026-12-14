@@ -102,14 +102,32 @@ reach the app even when they are not part of the cache key.
 - Target group health check (and the container health check above): `GET /api/health` (liveness, no dependencies, 200).
   Do not point the ALB health check at `/api/ready`: a database outage must not restart healthy tasks.
 - `/api/ready` (database `SELECT 1`) is for diagnostics and deployment gates only. It is public in the app, so
-  **restrict it with an ALB listener rule**: serve `/api/ready` only to VPC sources (a fixed 404 for anything else).
-  Because the ALB security group admits only CloudFront (443), a caller inside the VPC cannot reach the ALB at all,
-  so the **deployment gate calls the task through ECS Exec** (`curl http://127.0.0.1:3000/api/ready` inside the
-  container; this needs no security group rule, but the service needs `enableExecuteCommand` and the task role
-  the `ssmmessages` permissions). The ALB rule stays as defence in
-  depth against CloudFront forwarding the path (the catch-all `/api/*` behaviour does, so a missing CloudFront
-  behaviour is not a control).
+  **block it with an ALB listener rule**: priority 5 answers `/api/ready` with a fixed 404 (Terraform `alb` module),
+  ahead of the rule that forwards verified requests. The ALB security group admits only CloudFront, so a caller inside
+  the VPC cannot reach the ALB at all; the **deployment gate runs inside the container through ECS Exec**:
+  `node -e "fetch('http://127.0.0.1:3000/api/ready').then(r=>process.exit(r.ok?0:1))"` (the image has no `curl`).
+  That needs no security group rule, but the service needs `enableExecuteCommand` and the task role the `ssmmessages`
+  permissions (both set). The rule stays as defence in depth against CloudFront forwarding the path (the catch-all
+  `/api/*` behaviour does, so a missing CloudFront behaviour is not a control).
 - Run at least two tasks across two AZs; `HOSTNAME=0.0.0.0`, port 3000.
+- **Names (Terraform `ecs-service`).** Cluster `travalbee`, service and task family `travalbee-app`, container `app`, log
+  group `/ecs/travalbee-app` (30 days), roles `travalbee-task-execution` and `travalbee-task`. Container Insights is
+  off (billed per metric). The service is created with `desired_count` 0 and autoscaling minimum 0 (no image
+  exists yet). **Cutover checklist:** push an image; register a task definition revision that uses it (CI); set the root
+  variable `cutover = true` (autoscaling minimum becomes 2 tasks across two AZs) **and** set the service's desired count
+  to 2 (`aws ecs update-service`); both are needed, because target tracking scales an idle service down to its minimum.
+  A `RunningTaskCount < 1` alarm belongs in the observability step. Terraform ignores `desired_count` and the task
+  definition afterwards (autoscaling and CI own them). The root filesystem is writable: Next writes `.next/cache`,
+  needs `/tmp`, and the ECS Exec agent writes there too. The task definition keeps old revisions (`skip_destroy`).
+  **Changes made in Terraform to the task definition (environment, secrets, roles, cpu) reach the running service only
+  through a CI deploy that clones the family's latest revision, or a manual `aws ecs update-service`**, because the
+  service ignores `task_definition`. `BEDROCK_MODEL_ID` is set in the container from the same variable as the task
+  role's IAM policy (default `us.anthropic.claude-sonnet-4-6`, equal to the default in `src/lib/llm.ts`).
+- **Rotating `ORIGIN_VERIFY`** (two applies). 1) Read the old value from SSM (`/travalbee/prod/ORIGIN_VERIFY`), then
+  apply with `-replace=module.secrets.random_password.origin_verify -var origin_verify_previous=<old value>`: the new
+  value goes to SSM and to the CloudFront header, and the ALB rule accepts new and old. 2) Wait until the CloudFront
+  distribution is Deployed (edges still sending the old value are accepted), then apply again without the variable.
+  The value passed with `-var` also lands in state, which is acceptable: state already holds `ORIGIN_VERIFY`.
 - **Public IP:** tasks run in public subnets with no NAT, so the service's `network_configuration` **must set
   `assign_public_ip = true`** (the default is `DISABLED`, and the subnet's `map_public_ip_on_launch` does not apply to
   Fargate ENIs). Without it the ECR image pull (and every outbound call) through the internet gateway fails.
@@ -198,6 +216,9 @@ reach the app even when they are not part of the cache key.
     `bedrock:InferenceProfileArn` equal to the profile above.
 - `ses:SendEmail` on the verified identity `arn:aws:ses:us-east-2:<account>:identity/travalbee.com`, optionally
   conditioned on `ses:FromAddress`. The SES account must be out of the sandbox (the recipient is `SUPPORT_EMAIL_TO`).
+- Bedrock's Marketplace subscription check needs `aws-marketplace:ViewSubscriptions` on the task role (granted); the
+  subscription itself (`Subscribe`) is created once by an admin and is deliberately not granted to the task. It is
+  currently blocked by a payment-instrument error on the account.
 - The execution role needs `secretsmanager:GetSecretValue` / `ssm:GetParameters` for the values below and
   CloudWatch Logs write access.
 - Bedrock model access: the Anthropic use-case form must be submitted for the account (done by the owner).

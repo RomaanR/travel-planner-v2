@@ -1,6 +1,19 @@
 // Production stack, composed from modules. S2 adds the network, ECS, ALB, CloudFront and the
 // rest; so far: DNS, the certificates and SES identity requested in S0, then the network and ECR.
 
+variable "cutover" {
+  description = "Set true at cutover: autoscaling minimum becomes 2 tasks (also set the service desired count)."
+  type        = bool
+  default     = false
+}
+
+variable "origin_verify_previous" {
+  description = "Previous X-Origin-Verify value, set only during a rotation so the ALB accepts old and new."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "domain" {
   type    = string
   default = "travalbee.com"
@@ -116,6 +129,48 @@ module "github_oidc" {
   create_provider = true
 }
 
+module "alb" {
+  source               = "../../modules/alb"
+  name                 = "${local.project}-alb"
+  vpc_id               = module.network.vpc_id
+  subnet_ids           = module.network.public_subnet_ids
+  security_group_id    = module.network.alb_sg_id
+  certificate_arn      = module.cert_origin.arn
+  origin_verify_values = var.origin_verify_previous == null ? [module.secrets.origin_verify_value] : [module.secrets.origin_verify_value, var.origin_verify_previous]
+  app_port             = 3000
+  zone_id              = module.dns.zone_id
+  origin_domain        = "origin.${var.domain}"
+  // Turn deletion protection on at cutover.
+  deletion_protection = false
+}
+
+// Starts with no tasks (no image exists yet). At cutover: push an image, set cutover = true and the
+// service's desired count (both are needed), and let the deploy role roll out revisions.
+module "ecs_service" {
+  source                   = "../../modules/ecs-service"
+  name                     = local.project
+  repository_url           = module.ecr.repository_url
+  repository_arn           = module.ecr.repository_arn
+  subnet_ids               = module.network.public_subnet_ids
+  security_group_id        = module.network.task_sg_id
+  target_group_arn         = module.alb.target_group_arn
+  desired_count            = 0
+  cutover                  = var.cutover
+  secrets                  = { for k, arn in module.secrets.parameter_arns : k => arn if k != "ORIGIN_VERIFY" }
+  secrets_read_policy_json = module.secrets.read_policy_json
+  ses_identity_arn         = module.ses.identity_arn
+
+  // Non-secret configuration; everything else uses the app's defaults.
+  environment = {
+    NEXT_PUBLIC_APP_URL = "https://${var.domain}"
+    EMAIL_FROM          = "support@${var.domain}"
+    SUPPORT_EMAIL_TO    = "contact@opsisx.com"
+  }
+
+  // The listener rule must exist before ECS attaches the target group.
+  depends_on = [module.alb]
+}
+
 // Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
 // certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
 import {
@@ -159,4 +214,16 @@ output "github_deploy_role_arn" {
 
 output "ecr_repository_url" {
   value = module.ecr.repository_url
+}
+
+output "alb_dns_name" {
+  value = module.alb.alb_dns_name
+}
+
+output "ecs_cluster_name" {
+  value = module.ecs_service.cluster_name
+}
+
+output "ecs_service_name" {
+  value = module.ecs_service.service_name
 }
