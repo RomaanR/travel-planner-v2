@@ -1,8 +1,8 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import NextError from "next/error";
 import { useEffect } from "react";
+import { track } from "@/lib/analytics";
 
 export default function GlobalError({
   error,
@@ -10,7 +10,8 @@ export default function GlobalError({
   error: Error & { digest?: string };
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    // Name and digest only: error messages can carry user data. The digest links to the server log.
+    track("client_error", { name: error.name, digest: error.digest });
   }, [error]);
 
   return (

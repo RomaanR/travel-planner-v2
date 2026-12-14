@@ -29,13 +29,6 @@ const chip = (active: boolean) =>
     active ? "bg-ink text-paper border-ink" : "border-ink/25 text-ink hover:border-ink"
   }`;
 
-// Where to go when our own data cannot load.
-const OFFICIAL = [
-  { label: "UK FCDO travel advice", href: "https://www.gov.uk/foreign-travel-advice" },
-  { label: "US State Department advisories", href: "https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories.html/" },
-  { label: "GDACS disaster alerts", href: "https://www.gdacs.org/" },
-];
-
 type Params = { country?: string; topic?: string };
 
 export default async function NewsPage({ searchParams }: { searchParams: Params }) {
@@ -51,6 +44,10 @@ export default async function NewsPage({ searchParams }: { searchParams: Params 
     getFeedChecks(),
     getWorldMap(),
   ]);
+  // An unavailable database must not look like "no alerts", and the page must not be cached while it
+  // is down: throwing ends in a 500 (never stored by CloudFront) and shows src/app/news/error.tsx.
+  if (failed) throw new Error("Travel news could not be loaded");
+
   // This page is about alerts: routine level notes live on each country's page and on the map.
   // History keeps only alerts that have expired.
   const { alerts, history: allHistory } = splitNews(items);
@@ -105,23 +102,7 @@ export default async function NewsPage({ searchParams }: { searchParams: Params 
           </div>
         </FadeIn>
 
-        {failed ? (
-          <FadeIn className="border border-ink/15 bg-white p-8" >
-            <div role="alert">
-              <p className="font-serif italic text-2xl text-ink mb-2">We couldn&apos;t load the latest alerts.</p>
-              <p className="font-sans text-base text-ink/85 mb-4 max-w-xl">
-                Please try again in a moment. In the meantime, check the official sources directly before you travel:
-              </p>
-              <ul className="font-sans text-base space-y-1">
-                {OFFICIAL.map((o) => (
-                  <li key={o.href}>
-                    <a href={o.href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-burnt-orange">{o.label}</a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </FadeIn>
-        ) : alerts.length === 0 && history.length === 0 ? (
+        {alerts.length === 0 && history.length === 0 ? (
           <FadeIn className="border border-ink/10 p-12 text-center">
             <p className="font-serif italic text-2xl text-ink mb-2">No current alerts.</p>
             <p className="font-sans text-base text-ink-light mb-4">

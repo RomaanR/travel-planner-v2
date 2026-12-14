@@ -4,9 +4,12 @@ import { prisma } from "@/lib/db";
 
 const SITE_URL = process.env.NEXT_PUBLIC_APP_URL || "https://travalbee.com";
 
-// Rebuilt at most hourly. Last-modified dates for the news pages come from their newest update; if the
-// database is unreachable the sitemap is still served, just without those dates.
-export const revalidate = 3600;
+// Built per request (the image build has no database). Next fixes this route's own Cache-Control at
+// "max-age=0, must-revalidate", so the hour of CloudFront caching comes from the behaviour's minimum
+// TTL (docs/aws-infra-requirements.md), not from a header.
+// Last-modified dates for the news pages come from their newest update; if the database is unreachable
+// the sitemap is still served, just without those dates.
+export const dynamic = "force-dynamic";
 
 const PAGES: { path: string; priority: number; changeFrequency: MetadataRoute.Sitemap[number]["changeFrequency"] }[] = [
   { path: "",         priority: 1.0, changeFrequency: "weekly"  },

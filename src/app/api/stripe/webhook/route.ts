@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
-import * as Sentry from "@sentry/nextjs";
+import { reportError } from "@/lib/log";
+import { readBodyLimited } from "@/lib/readBody";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
@@ -63,6 +64,8 @@ function isDuplicateEvent(err: unknown): boolean {
   return fields.some((f) => String(f).includes("stripeEventId"));
 }
 
+const MAX_WEBHOOK_BODY_BYTES = 512 * 1024;
+
 export async function POST(req: Request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret) {
@@ -70,10 +73,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Webhook not configured" }, { status: 500 });
   }
 
-  const body      = await req.text();
   const signature = req.headers.get("stripe-signature");
   if (!signature) {
     return NextResponse.json({ error: "Missing signature" }, { status: 400 });
+  }
+  // The raw body is needed for the signature check; Stripe events are a few KB, so cap it.
+  const body = await readBodyLimited(req, MAX_WEBHOOK_BODY_BYTES);
+  if (body === null) {
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
   }
 
   let event: Stripe.Event;
@@ -109,12 +116,7 @@ export async function POST(req: Request) {
     if (isDuplicateEvent(err)) {
       return NextResponse.json({ received: true, duplicate: true });
     }
-    console.error(`[stripe/webhook] Processing failed for ${event.id} (${event.type}):`, err);
-    Sentry.withScope((scope) => {
-      scope.setTag("stripe_event_type", event.type);
-      scope.setExtra("stripe_event_id", event.id);
-      Sentry.captureException(err);
-    });
+    reportError(err, { where: "stripe/webhook", stripeEventType: event.type, stripeEventId: event.id });
     // 500 → Stripe retries with backoff for up to 3 days.
     return NextResponse.json({ error: "Processing failed" }, { status: 500 });
   }

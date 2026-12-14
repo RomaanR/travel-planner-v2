@@ -2,11 +2,8 @@
 // Returns a ReadableStream of NDJSON events so the UI can render enriched
 // itinerary days as they become available.
 
-import Anthropic from "@anthropic-ai/sdk";
 import { auth } from "@clerk/nextjs/server";
 import { z } from "zod";
-
-export const maxDuration = 290;
 
 import { prisma } from "@/lib/db";
 import { parseOpenNow } from "@/lib/itineraryUtils";
@@ -36,7 +33,10 @@ import {
   getGeneration,
   isValidRequestId,
 } from "@/lib/generationStore";
-import { waitUntil } from "@vercel/functions";
+import { onShutdownTimeout, runInBackground } from "@/lib/background";
+import { MODEL_ID, isThrottled, llm } from "@/lib/llm";
+import { describeError, logEvent, reportError } from "@/lib/log";
+import { readBodyLimited } from "@/lib/readBody";
 import {
   type PlacesUsage,
   distanceKm,
@@ -332,12 +332,13 @@ function extractEditorial(raw: string): string {
 //   4. otherwise Place Details by ID ("full" $20/1k, "basic" $5/1k)       → paid, cached
 // See src/lib/places.ts for SKUs and prices.
 
-const client     = new Anthropic();
-const MODEL      = "claude-sonnet-4-6";
-// USD per token for MODEL — update together with MODEL. Google prices live in src/lib/places.ts.
+// USD per token for MODEL_ID (Sonnet list price; Bedrock's us.* inference profile may differ slightly
+// — check the AWS price list). Google prices live in src/lib/places.ts.
 const CLAUDE_INPUT_COST  = 3  / 1_000_000;
 const CLAUDE_OUTPUT_COST = 15 / 1_000_000;
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const HEARTBEAT_MS = 15_000;
+const MAX_BODY_BYTES = 32 * 1024; // a real request is ~1 KB
 // Outdoor stops have no meaningful hours/price — "basic" details (location + photos) cost 75% less.
 const BASIC_DETAILS_CATEGORIES = new Set(["NATURE", "ADVENTURE"]);
 // Use Google's coordinates instead of the model's only when they agree this closely
@@ -628,7 +629,7 @@ function extractCompleteDays(buffer: string): { days: string[]; remaining: strin
 //
 // The generation is owned by the SERVER, not by the HTTP connection:
 //   - progress is persisted under the client's requestId (src/lib/generationStore.ts)
-//   - the work runs under waitUntil(), so it finishes even if the browser leaves
+//   - the work runs under runInBackground(), so it finishes even if the browser leaves
 //     (iOS suspends background tabs and cuts their connections within seconds)
 //   - the response stream only forwards live events while a client is attached;
 //     a client that lost the stream reads GET /api/generations/{requestId}
@@ -641,15 +642,17 @@ export async function POST(req: Request) {
 
   // ── Identity ─────────────────────────────────────────────────────────────────
   const { userId } = await auth();
-  const ip = getClientIp(req.headers);
+  const ip = getClientIp(req.headers, "/api/itinerary-stream");
   if (!userId && !ip) {
     return Response.json({ error: "Unable to process request" }, { status: 400 });
   }
   const identity = userId ?? `ip:${ip}`;
 
   // ── Validate body ────────────────────────────────────────────────────────────
+  const text = await readBodyLimited(req, MAX_BODY_BYTES);
+  if (text === null) return Response.json({ error: "Request too large" }, { status: 413 });
   let raw: unknown;
-  try { raw = await req.json(); }
+  try { raw = JSON.parse(text); }
   catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
 
   const requestId = (raw as { requestId?: unknown } | null)?.requestId;
@@ -700,14 +703,6 @@ export async function POST(req: Request) {
     );
   }
 
-  // ── Global daily ceiling (protects the AI bill from many-caller abuse) ───────
-  if (!(await withinDailyBudget("generations", DAILY_CAPS.generations))) {
-    return Response.json(
-      { error: "We're at capacity for today. Please try again tomorrow." },
-      { status: 503 }
-    );
-  }
-
   // ── Rate limit (spends quota) ────────────────────────────────────────────────
   // Signed-in: 5/hour abuse guard. Guests: 1 trip per 24 h per IP.
   const limiter = userId ? ratelimit : anonymousItineraryRatelimit;
@@ -733,30 +728,69 @@ export async function POST(req: Request) {
     );
   }
 
-  // ── Reserve a premium credit before spending money on generation ─────────────
-  if (isPremium && userId && !(await reservePremiumCredit(userId))) {
-    await releaseGenerationLock(identity);
+  // From here until the generation is running we hold a lock, a guest's daily trip and maybe a premium
+  // credit. Every early exit below, and any throw, gives them back (the generation's own failure path
+  // takes over once it starts).
+  let creditReserved = false;
+  let writer: Awaited<ReturnType<typeof createGeneration>> = null;
+  const undoHolds = async ({ guestTrip = true } = {}): Promise<void> => {
+    if (creditReserved && userId) {
+      await refundPremiumCredit(userId).catch((err) =>
+        console.error("[itinerary-stream] Failed to refund premium credit:", err));
+    }
+    if (!userId && guestTrip) await anonymousItineraryRatelimit.resetUsedTokens(identity).catch(() => {});
+    await releaseGenerationLock(identity).catch(() => {});
+  };
+
+  let userPrompt: string;
+  try {
+    // ── Global daily ceiling (protects the AI bill from many-caller abuse) ─────
+    // After the checks above, so a request they reject never uses up a slot of the day's budget.
+    if (!(await withinDailyBudget("generations", DAILY_CAPS.generations))) {
+      await undoHolds();
+      return Response.json(
+        { error: "We're at capacity for today. Please try again tomorrow." },
+        { status: 503 }
+      );
+    }
+
+    // ── Reserve a premium credit before spending money on generation ───────────
+    if (isPremium && userId) {
+      if (!(await reservePremiumCredit(userId))) {
+        await undoHolds();
+        return Response.json(
+          {
+            error:      "no_credits",
+            message:    `You have used all ${PREMIUM_MONTHLY_CREDITS} of your premium itineraries this billing period.`,
+            upgradeUrl: "/pricing",
+          },
+          { status: 403 }
+        );
+      }
+      creditReserved = true;
+    }
+
+    // ── Claim the requestId (atomic) ───────────────────────────────────────────
+    writer = await createGeneration(requestId, userId ?? null, safeBody.destination, safeBody.duration);
+    if (!writer) {
+      // A concurrent request with the same id won — undo our holds and attach to it. The guest's trip
+      // stays spent: it belongs to the winner.
+      await undoHolds({ guestTrip: false });
+      return Response.json({ resume: true, requestId }, { status: 202 });
+    }
+
+    userPrompt = safeBody.planningMode === "tailor" ? buildTailorPrompt(safeBody) : buildPrompt(safeBody);
+  } catch (err) {
+    // Redis or the database failed, or the prompt could not be built: nothing was generated or charged.
+    reportError(err, { where: "itinerary-stream", requestId, phase: "start" });
+    await writer?.fail("The generation could not be started.").catch(() => {});
+    await undoHolds();
     return Response.json(
-      {
-        error:      "no_credits",
-        message:    `You have used all ${PREMIUM_MONTHLY_CREDITS} of your premium itineraries this billing period.`,
-        upgradeUrl: "/pricing",
-      },
-      { status: 403 }
+      { error: "We couldn't start preparing this itinerary. Please try again in a moment." },
+      { status: 503, headers: { "Retry-After": "5" } }
     );
   }
 
-  // ── Claim the requestId (atomic) ─────────────────────────────────────────────
-  const writer = await createGeneration(requestId, userId ?? null, safeBody.destination, safeBody.duration);
-  if (!writer) {
-    // A concurrent request with the same id won — undo our holds and attach to it.
-    if (isPremium && userId) await refundPremiumCredit(userId).catch(() => {});
-    await releaseGenerationLock(identity).catch(() => {});
-    return Response.json({ resume: true, requestId }, { status: 202 });
-  }
-
-  const isTailor   = safeBody.planningMode === "tailor";
-  const userPrompt = isTailor ? buildTailorPrompt(safeBody) : buildPrompt(safeBody);
   const counters: EnrichCounters = { usage: emptyPlacesUsage(), cacheHits: 0, fetched: 0 };
   // Place lookups are biased to the destination; regional / car trips spread wider.
   const center: Coordinate = { lat: safeBody.lat, lng: safeBody.lng };
@@ -787,13 +821,66 @@ export async function POST(req: Request) {
   });
 
   // ── The generation itself ────────────────────────────────────────────────────
+  // Hoisted so the failure path can still report partial usage and a specific error type.
+  let finalUsage: { input_tokens: number; output_tokens: number } | undefined;
+  let errorTypeOverride: string | null = null;
+  // Set synchronously by whichever path decides the outcome first (success, the catch block, or
+  // the shutdown cleanup), so the others never run after it: no refund of a completed generation,
+  // no success after a refund, no second failure.
+  let settled = false;
+
+  // Everything that happens when a generation fails: tell the client, record it, and undo what it
+  // reserved (premium credit, guest's daily trip). Used by generate()'s catch block and by the
+  // SIGTERM drain timeout (src/instrumentation.ts), so a killed generation is never charged.
+  async function failGeneration(e: unknown): Promise<void> {
+    if (settled) {
+      // The outcome was already decided, so there is nothing to undo, but a throw from the late path
+      // (after the success claim, or after a shutdown cleanup) must not vanish without a trace.
+      logEvent("generation_late_error", { requestId, error: describeError(e) }, "warn");
+      return;
+    }
+    settled = true;
+    // Only our own, deliberately worded messages reach the client. Anything else (vendor,
+    // billing, network or parser errors) is logged for us and replaced with a neutral line.
+    const rawMessage = e instanceof Error ? e.message : "Generation failed";
+    reportError(e, { where: "itinerary-stream", requestId });
+    const isOwnMessage =
+      errorTypeOverride === "max_tokens" || /^The stream completed with \d+ of \d+ days/.test(rawMessage);
+    const message = isOwnMessage
+      ? rawMessage
+      : "We couldn't finish preparing this itinerary. Please try again in a moment.";
+    await persist(writer!.fail(message));
+    send({ type: "error", message });
+
+    const errorType =
+      errorTypeOverride ??
+      (isThrottled(e)
+        ? "throttled"
+        : e instanceof SyntaxError
+          ? "json_parse"
+          : e instanceof Error && /of \d+ days/.test(e.message)
+            ? "incomplete_days"
+            : "generation_error");
+
+    await writeCostLog({ usage: finalUsage, success: false, errorType });
+
+    // Our failure — never charge for it.
+    if (isPremium && userId) {
+      await refundPremiumCredit(userId).catch((err) =>
+        console.error("[itinerary-stream] Failed to refund premium credit:", err));
+    }
+    if (!userId) {
+      // Give the guest their daily trip back so they can retry.
+      await anonymousItineraryRatelimit.resetUsedTokens(identity).catch(() => {});
+    }
+  }
+
   async function generate(): Promise<void> {
-    // Hoisted so the failure path can still report partial usage and a specific error type.
-    let finalUsage: { input_tokens: number; output_tokens: number } | undefined;
-    let errorTypeOverride: string | null = null;
+    // First byte right away, then a heartbeat so proxies (CloudFront, ALB) never see a silent stream.
+    send({ type: "start", requestId, destination: safeBody.destination, totalDays: safeBody.duration });
+    const heartbeat = setInterval(() => send({ type: "ping", t: Date.now() }), HEARTBEAT_MS);
 
     try {
-      send({ type: "start", requestId, destination: safeBody.destination, totalDays: safeBody.duration });
 
       let buffer       = "";
       let fullText     = "";
@@ -801,14 +888,14 @@ export async function POST(req: Request) {
       const t0         = Date.now();
 
       // No client abort signal: leaving the page must not cancel a paid generation.
-      const anthropicStream = await client.messages.stream({
-        model:      MODEL,
+      const modelStream = await llm.messages.stream({
+        model:      MODEL_ID,
         max_tokens: 16000,
         system:     SYSTEM_PROMPT,
         messages:   [{ role: "user", content: userPrompt }],
       }, { timeout: 180_000 });
 
-      for await (const chunk of anthropicStream) {
+      for await (const chunk of modelStream) {
         if (chunk.type === "content_block_delta" && chunk.delta.type === "text_delta") {
           buffer   += chunk.delta.text;
           fullText += chunk.delta.text;
@@ -839,7 +926,7 @@ export async function POST(req: Request) {
         }
       }
 
-      const finalMsg = await anthropicStream.finalMessage();
+      const finalMsg = await modelStream.finalMessage();
       finalUsage = finalMsg.usage;
       if (finalMsg.stop_reason === "max_tokens") {
         errorTypeOverride = "max_tokens";
@@ -896,6 +983,12 @@ export async function POST(req: Request) {
         safeBody,
       );
 
+      // Claim the outcome synchronously, before any await. If the shutdown cleanup already failed
+      // (and refunded) this generation, a late model completion must not flip it back to done or log
+      // a charged success; and once claimed here, the cleanup can no longer refund a completed one.
+      if (settled) return;
+      settled = true;
+
       // Persist BEFORE telling the client, so a poll right after "done" sees it.
       await persist(writer!.complete({ days: fallbackDays, editorial, recommendedStays, saveToken }));
 
@@ -928,39 +1021,10 @@ export async function POST(req: Request) {
       }
 
     } catch (e) {
-      // Only our own, deliberately worded messages reach the client. Anything else (vendor,
-      // billing, network or parser errors) is logged for us and replaced with a neutral line.
-      const rawMessage = e instanceof Error ? e.message : "Generation failed";
-      console.error("[itinerary-stream] Generation failed:", rawMessage);
-      const isOwnMessage =
-        errorTypeOverride === "max_tokens" || /^The stream completed with \d+ of \d+ days/.test(rawMessage);
-      const message = isOwnMessage
-        ? rawMessage
-        : "We couldn't finish preparing this itinerary. Please try again in a moment.";
-      await persist(writer!.fail(message));
-      send({ type: "error", message });
-
-      const errorType =
-        errorTypeOverride ??
-        (e instanceof SyntaxError
-          ? "json_parse"
-          : e instanceof Error && /of \d+ days/.test(e.message)
-            ? "incomplete_days"
-            : "generation_error");
-
-      await writeCostLog({ usage: finalUsage, success: false, errorType });
-
-      // Our failure — never charge for it.
-      if (isPremium && userId) {
-        await refundPremiumCredit(userId).catch((err) =>
-          console.error("[itinerary-stream] Failed to refund premium credit:", err));
-      }
-      if (!userId) {
-        // Give the guest their daily trip back so they can retry.
-        await anonymousItineraryRatelimit.resetUsedTokens(identity).catch(() => {});
-      }
+      await failGeneration(e);
     } finally {
-      await releaseGenerationLock(identity).catch(() => {});
+      clearInterval(heartbeat);
+      await releaseLock();
       endStream();
     }
   }
@@ -978,7 +1042,7 @@ export async function POST(req: Request) {
       data: {
         userId:             userId ?? null,
         destination:        safeBody.destination,
-        model:              MODEL,
+        model:              MODEL_ID,
         inputTokens,
         outputTokens,
         thinkingTokens:     0,
@@ -994,9 +1058,29 @@ export async function POST(req: Request) {
     }).catch((err) => console.error("[itinerary-stream] Failed to write CostLog:", err));
   }
 
-  // Keeps the function alive until the generation settles, even after the
-  // client disconnects (bounded by maxDuration).
-  waitUntil(generate());
+  // The lock is released once, by whichever path gets there first. A second release (the late
+  // `finally` after a shutdown cleanup) could otherwise delete the lock of a newer generation that
+  // the same user or guest has started in the meantime.
+  let lockReleased = false;
+  async function releaseLock(): Promise<void> {
+    if (lockReleased) return;
+    lockReleased = true;
+    await releaseGenerationLock(identity).catch(() => {});
+  }
+
+  // The generation settles even after the client disconnects; a SIGTERM waits for it, and if the
+  // drain deadline passes first the generation is failed and refunded (instrumentation.ts).
+  const unregisterShutdown = onShutdownTimeout(async () => {
+    // Success or failure is already underway: let its persist / refund / CostLog finish (within the
+    // cleanup budget) instead of letting the process exit in the middle of them.
+    if (settled) return void await generation;
+    errorTypeOverride = "shutdown";
+    await failGeneration(new Error("Server shutting down"));
+    await releaseLock();
+    endStream();
+  });
+  const generation = generate().finally(unregisterShutdown);
+  runInBackground(generation);
 
   return new Response(stream, {
     headers: {

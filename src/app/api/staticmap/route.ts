@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { DAILY_CAPS, getClientIp, staticmapRatelimit, withinDailyBudget } from "@/lib/ratelimit";
+import { DAILY_CAPS, getClientIp, limitFailOpen, staticmapRatelimit, withinDailyBudget } from "@/lib/ratelimit";
 
 // Proxy for Google Static Maps API using the server-side key.
 // Accepts repeated `m=lat,lng` params — one per timeline stop.
@@ -15,10 +15,10 @@ const STYLES = [
 export async function GET(req: NextRequest) {
   // Rate limit by IP — prevents quota exhaustion on MAPS_SERVER_KEY.
   // 30/hr is generous for real users (one map per PDF export); blocks bots.
-  // Requests without a client IP share one bucket instead of bypassing the limit.
-  const ip = getClientIp(req.headers) ?? "unknown";
-  const { success } = await staticmapRatelimit.limit(ip);
-  if (!success) {
+  // Without a client IP (proxy misconfiguration) the per-IP limit is skipped rather than shared, so
+  // maps never go down site-wide; the global daily ceiling below still caps the spend.
+  const ip = getClientIp(req.headers, "/api/staticmap");
+  if (ip && !(await limitFailOpen(staticmapRatelimit, ip))) {
     return new NextResponse("Too many requests", { status: 429 });
   }
 

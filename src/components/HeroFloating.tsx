@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Image from "next/image";
 import Link from "next/link";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import { ArrowRight } from "lucide-react";
 import HeroPlanner from "./HeroPlanner";
 import HeroPulse from "./news/HeroPulse";

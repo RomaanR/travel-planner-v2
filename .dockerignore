@@ -1,0 +1,30 @@
+# Never ship secrets or local state into the image.
+.env*
+.git
+.gitignore
+.github
+.claude
+.codex-worktrees
+node_modules
+.next
+infra
+docs
+video
+output
+tmp
+tools
+Voice-Agent
+scripts
+Dockerfile
+.dockerignore
+**/*.log
+**/*.tsbuildinfo
+# Root-level documents, scratch images and large media (patterns without ** match the root only,
+# so images under public/ and src/ are kept)
+*.pdf
+*.docx
+*.md
+*.py
+*.png
+*.mp4
+Gemini_Generated_Image_*

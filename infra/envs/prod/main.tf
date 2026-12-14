@@ -1,0 +1,229 @@
+// Production stack, composed from modules. S2 adds the network, ECS, ALB, CloudFront and the
+// rest; so far: DNS, the certificates and SES identity requested in S0, then the network and ECR.
+
+variable "cutover" {
+  description = "Set true at cutover: autoscaling minimum becomes 2 tasks (also set the service desired count)."
+  type        = bool
+  default     = false
+}
+
+variable "origin_verify_previous" {
+  description = "Previous X-Origin-Verify value, set only during a rotation so the ALB accepts old and new."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "domain" {
+  type    = string
+  default = "travalbee.com"
+}
+
+locals {
+  // Escape helper: Route 53 requires TXT values to be wrapped in quotes.
+  q = "\""
+
+  // Mirror of the records served by Vercel DNS on 2026-12-13, so delegating the domain
+  // changes nothing. Vercel ALIAS records become A (apex) and CNAME (www, wildcard).
+  // Apex 76.76.21.21 is Vercel's anycast address; verified to serve the same deployment.
+  // Cutover (S4) UPSERTs the apex and www records to CloudFront.
+  caa_values = [
+    "0 issue ${local.q}amazon.com${local.q}",
+    "0 issue ${local.q}amazontrust.com${local.q}",
+    "0 issue ${local.q}awstrust.com${local.q}",
+    "0 issue ${local.q}amazonaws.com${local.q}",
+    "0 issue ${local.q}pki.goog${local.q}",
+    "0 issue ${local.q}sectigo.com${local.q}",
+    "0 issue ${local.q}letsencrypt.org${local.q}",
+  ]
+
+  // ACM checks CAA on the name it validates. Names with no CAA of their own are covered by the
+  // wildcard CNAME to Vercel, so the lookup follows it to Vercel's side, where Amazon is not
+  // authorized (CAA_ERROR). An explicit CAA set on these names ends the wildcard match for them
+  // and the lookup finds the policy above. Not www: it has a CNAME of its own, and a name
+  // with a CNAME cannot also hold CAA. Side effect: these names no longer resolve to Vercel
+  // through the wildcard (staging and preview have no other record; origin gets one with the ALB).
+  caa_hosts = {
+    for h in ["staging", "preview", "origin"] :
+    "caa_${h}" => { name = h, type = "CAA", ttl = 3600, records = local.caa_values }
+  }
+
+  records = {
+    apex_a = { name = "@", type = "A", ttl = 60, records = ["76.76.21.21"] }
+    www    = { name = "www", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
+    wild   = { name = "*", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
+
+    google_verify = { name = "@", type = "TXT", ttl = 300, records = ["google-site-verification=TEyp0as9jWroCkGRKsdW6g0nDAKt7uX-Fe5lvTub3sg"] }
+    caa           = { name = "@", type = "CAA", ttl = 3600, records = local.caa_values }
+
+    // Clerk (removed when Cognito replaces it)
+    clerk_dkim1 = { name = "clk._domainkey", type = "CNAME", ttl = 3600, records = ["dkim1.39c33kbol60d.clerk.services"] }
+    clerk_dkim2 = { name = "clk2._domainkey", type = "CNAME", ttl = 3600, records = ["dkim2.39c33kbol60d.clerk.services"] }
+    clerk_mail  = { name = "clkmail", type = "CNAME", ttl = 3600, records = ["mail.39c33kbol60d.clerk.services"] }
+    clerk_acct  = { name = "accounts", type = "CNAME", ttl = 3600, records = ["accounts.clerk.services"] }
+    clerk_front = { name = "clerk", type = "CNAME", ttl = 3600, records = ["frontend-api.clerk.services"] }
+
+    // Resend email (removed when SES replaces it)
+    resend_spf  = { name = "send", type = "TXT", ttl = 3600, records = ["v=spf1 include:amazonses.com ~all"] }
+    resend_mx   = { name = "send", type = "MX", ttl = 3600, records = ["10 feedback-smtp.us-east-1.amazonses.com"] }
+    resend_dkim = { name = "resend._domainkey", type = "TXT", ttl = 3600, records = ["p=MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCj/SmP4zy69tFI0VoTqjb3spfRNwsEny7tYnwLxmbNZVaxkU193gsakGytqkvf9tadmPy3mkkxIlWtXO9bXq+laUhHjJ39lZYTd6cz8eRYFGryGsUcGRItAl0x01uX3UDIASufAwyx/UyJxpfJ92An/Sb0q2vHQXuHkWRxBF6YdwIDAQAB"] }
+  }
+}
+
+module "dns" {
+  source  = "../../modules/dns"
+  domain  = var.domain
+  comment = "TravalBee public zone (Terraform)"
+  records = merge(local.records, local.caa_hosts)
+}
+
+// CloudFront certificate (us-east-1).
+module "cert_cloudfront" {
+  source      = "../../modules/acm-certificate"
+  providers   = { aws = aws.us_east_1 }
+  domain_name = var.domain
+  // TODO(S4): www joins this certificate through a replacement certificate when www becomes an
+  // alias to CloudFront. Until then www is a CNAME to Vercel, whose side refuses Amazon's CAA check.
+  subject_alternative_names = ["preview.${var.domain}", "staging.${var.domain}"]
+  zone_id                   = module.dns.zone_id
+}
+
+// ALB origin certificate (us-east-2): CloudFront reaches the ALB on this name.
+module "cert_origin" {
+  source      = "../../modules/acm-certificate"
+  domain_name = "origin.${var.domain}"
+  zone_id     = module.dns.zone_id
+}
+
+module "ses" {
+  source  = "../../modules/ses-domain"
+  domain  = var.domain
+  zone_id = module.dns.zone_id
+}
+
+module "network" {
+  source      = "../../modules/network"
+  name_prefix = local.project
+  cidr        = "10.20.0.0/16"
+  app_port    = 3000 // Dockerfile EXPOSE
+}
+
+module "ecr" {
+  source = "../../modules/ecr"
+  name   = local.project
+}
+
+// App secrets in SSM Parameter Store under /travalbee/prod/*; the owner fills in real values (see the module).
+module "secrets" {
+  source      = "../../modules/secrets"
+  path_prefix = "/travalbee/prod"
+}
+
+// No GitHub OIDC provider existed in the account (checked with `aws iam list-open-id-connect-providers`
+// on 2026-12-14). If another OpsisX stack adds one later, set create_provider = false.
+module "github_oidc" {
+  source          = "../../modules/github-oidc"
+  name            = "${local.project}-github-deploy"
+  repo            = "RomaanR/travel-planner-v2"
+  branch          = "main"
+  create_provider = true
+}
+
+module "alb" {
+  source               = "../../modules/alb"
+  name                 = "${local.project}-alb"
+  vpc_id               = module.network.vpc_id
+  subnet_ids           = module.network.public_subnet_ids
+  security_group_id    = module.network.alb_sg_id
+  certificate_arn      = module.cert_origin.arn
+  origin_verify_values = var.origin_verify_previous == null ? [module.secrets.origin_verify_value] : [module.secrets.origin_verify_value, var.origin_verify_previous]
+  app_port             = 3000
+  zone_id              = module.dns.zone_id
+  origin_domain        = "origin.${var.domain}"
+  // Turn deletion protection on at cutover.
+  deletion_protection = false
+}
+
+// Starts with no tasks (no image exists yet). At cutover: push an image, set cutover = true and the
+// service's desired count (both are needed), and let the deploy role roll out revisions.
+module "ecs_service" {
+  source                   = "../../modules/ecs-service"
+  name                     = local.project
+  repository_url           = module.ecr.repository_url
+  repository_arn           = module.ecr.repository_arn
+  subnet_ids               = module.network.public_subnet_ids
+  security_group_id        = module.network.task_sg_id
+  target_group_arn         = module.alb.target_group_arn
+  desired_count            = 0
+  cutover                  = var.cutover
+  secrets                  = { for k, arn in module.secrets.parameter_arns : k => arn if k != "ORIGIN_VERIFY" }
+  secrets_read_policy_json = module.secrets.read_policy_json
+  ses_identity_arn         = module.ses.identity_arn
+
+  // Non-secret configuration; everything else uses the app's defaults.
+  environment = {
+    NEXT_PUBLIC_APP_URL = "https://${var.domain}"
+    EMAIL_FROM          = "support@${var.domain}"
+    SUPPORT_EMAIL_TO    = "contact@opsisx.com"
+  }
+
+  // The listener rule must exist before ECS attaches the target group.
+  depends_on = [module.alb]
+}
+
+// Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
+// certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
+import {
+  to = module.ses.aws_sesv2_email_identity.this
+  id = "travalbee.com"
+}
+
+output "name_servers" {
+  description = "Set these four name servers at the registrar (Name.com) to delegate the domain."
+  value       = module.dns.name_servers
+}
+
+output "zone_id" {
+  value = module.dns.zone_id
+}
+
+output "vpc_id" {
+  value = module.network.vpc_id
+}
+
+output "public_subnet_ids" {
+  value = module.network.public_subnet_ids
+}
+
+output "alb_sg_id" {
+  value = module.network.alb_sg_id
+}
+
+output "task_sg_id" {
+  value = module.network.task_sg_id
+}
+
+output "secret_parameter_arns" {
+  description = "Secret name -> SSM parameter ARN, for the ECS task definition."
+  value       = module.secrets.parameter_arns
+}
+
+output "github_deploy_role_arn" {
+  value = module.github_oidc.role_arn
+}
+
+output "ecr_repository_url" {
+  value = module.ecr.repository_url
+}
+
+output "alb_dns_name" {
+  value = module.alb.alb_dns_name
+}
+
+output "ecs_cluster_name" {
+  value = module.ecs_service.cluster_name
+}
+
+output "ecs_service_name" {
+  value = module.ecs_service.service_name
+}

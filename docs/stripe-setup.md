@@ -8,7 +8,7 @@ Billing code: `src/lib/billing.ts` (sync logic), `src/app/api/stripe/webhook/rou
 - **Premium** = any subscription in `active`, `trialing` or `past_due` (grace while Stripe retries the card). Losing premium returns the user to the free allowance.
 - **Credits:** each paid `subscription_create` / `subscription_cycle` invoice resets credits to 10, once per invoice. A late old invoice never resets a newer period.
 - **Refunds:** a full refund of the invoice funding the current period sets premium credits to 0. It does **not** cancel the subscription — cancel it in Stripe as well if access should end.
-- **Disputes** are recorded and reported to Sentry; access is unchanged.
+- **Disputes** are recorded and logged as a `stripe_dispute` warning; access is unchanged.
 - **One customer per user**, reused for every checkout; a second checkout while subscribed returns 409 and the pricing page opens the billing portal.
 
 ## One-time setup (test mode first, then live)
@@ -22,7 +22,7 @@ Billing code: `src/lib/billing.ts` (sync logic), `src/app/api/stripe/webhook/rou
    - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`
    Use API version `2026-02-25.clover` (matches `src/lib/stripe.ts`).
 4. **Retries for failed payments:** Settings → Billing → Subscriptions and emails → Smart Retries on; after the final retry, cancel the subscription (or mark unpaid — both end premium).
-5. **Environment variables** (Vercel, per environment):
+5. **Environment variables** (ECS task definition and Secrets Manager, per environment):
    - `STRIPE_SECRET_KEY`
    - `STRIPE_WEBHOOK_SECRET` (from the endpoint in step 3)
    - `STRIPE_PRICE_ID` (step 1)
@@ -48,5 +48,5 @@ Forward events locally: `stripe listen --forward-to localhost:3000/api/stripe/we
 | Cancel at period end in the portal | `cancelAtPeriodEnd = true`, premium until period end, then free allowance |
 | Full refund in the dashboard | `Invoice.amountRefunded` set, credits = 0 |
 | Resend an event from the dashboard | `duplicate: true`, no changes |
-| Dispute (`4000 0000 0000 0259`) | `Dispute` row, Sentry warning |
+| Dispute (`4000 0000 0000 0259`) | `Dispute` row, `stripe_dispute` warning in the log |
 | Admin `/admin/metrics` | revenue = paid invoices minus refunds |

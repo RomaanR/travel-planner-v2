@@ -2,8 +2,6 @@ import type { Metadata } from "next";
 import { Cormorant_Garamond, DM_Sans } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
 import { Toaster } from "sonner";
-import { Analytics } from "@vercel/analytics/next";
-import * as Sentry from "@sentry/nextjs";
 import CookieBanner from "@/components/CookieBanner";
 import "./globals.css";
 
@@ -83,9 +81,6 @@ export function generateMetadata(): Metadata {
       statusBarStyle: "default",
       title: "TravalBee",
     },
-    other: {
-      ...Sentry.getTraceData(),
-    },
   };
 }
 
@@ -121,7 +116,6 @@ export default function RootLayout({
           }}
         />
         <CookieBanner />
-        <Analytics />
       </body>
     </html>
   );

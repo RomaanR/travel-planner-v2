@@ -95,7 +95,7 @@ export default function PrivacyPage() {
                   <ul className="list-disc pl-5 space-y-1">
                     <li>IP address, browser type, device type, and operating system</li>
                     <li>Request timestamps and pages visited</li>
-                    <li>Anonymised usage analytics (page views, generation counts) &mdash; no cross-site tracking</li>
+                    <li>Anonymised first-party usage events (for example a button clicked or an itinerary completed), recorded in our own server logs without your IP address or account identifier &mdash; no cross-site tracking</li>
                     <li>Short-lived security counters, keyed by user identifier or IP address, used to prevent abuse and automatically expiring after one hour</li>
                   </ul>
                 </div>

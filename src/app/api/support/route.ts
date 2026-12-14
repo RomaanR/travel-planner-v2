@@ -1,21 +1,29 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { Resend } from "resend";
 import { prisma } from "@/lib/db";
+import { sendEmail } from "@/lib/email";
+import { logEvent } from "@/lib/log";
+import { readBodyLimited } from "@/lib/readBody";
 import { getClientIp, supportRatelimit } from "@/lib/ratelimit";
 
+const EMAIL_ERROR   = "Please enter a valid email address.";
+const MESSAGE_ERROR = "Please enter a message.";
+const GENERIC_ERROR = "Please check your details and try again.";
+
 const SupportSchema = z.object({
-  email:   z.string().email("Please enter a valid email address.").max(254),
-  message: z.string().min(1, "Please enter a message.").max(3000),
+  email:   z.string().email(EMAIL_ERROR).max(254),
+  message: z.string().min(1, MESSAGE_ERROR).max(3000),
 });
+
+const MAX_BODY_BYTES = 16 * 1024;
 
 export async function POST(req: NextRequest) {
   // ── Rate limit by IP ────────────────────────────────────────────────────────
-  // x-forwarded-for is set by Vercel edge. Falls back to "127.0.0.1" in local
-  // dev so the form is testable without a tunnel. In production, a missing
-  // header is rejected (no shared anonymous bucket).
+  // The client IP comes from the CloudFront-Viewer-Address header (see getClientIp). Falls back
+  // to "127.0.0.1" in local dev so the form is testable without a tunnel. In production, a
+  // missing IP is rejected (no shared anonymous bucket).
   const isDev = process.env.NODE_ENV === "development";
-  const ip    = getClientIp(req.headers) ?? (isDev ? "127.0.0.1" : null);
+  const ip    = getClientIp(req.headers, "/api/support") ?? (isDev ? "127.0.0.1" : null);
 
   if (!ip) {
     return Response.json(
@@ -40,17 +48,21 @@ export async function POST(req: NextRequest) {
   }
 
   // ── Parse & validate body ───────────────────────────────────────────────────
-  const body = await req.json().catch(() => null);
+  const text = await readBodyLimited(req, MAX_BODY_BYTES);
+  if (text === null) {
+    return Response.json({ error: "Message too long." }, { status: 413 });
+  }
+  let body: unknown = null;
+  try { body = JSON.parse(text); } catch { /* handled below */ }
   if (!body) {
     return Response.json({ error: "Invalid request body." }, { status: 400 });
   }
 
   const parsed = SupportSchema.safeParse(body);
   if (!parsed.success) {
-    // Flatten to a single string so the client can display it directly
-    const firstError = Object.values(parsed.error.flatten().fieldErrors)
-      .flat()[0] ?? "Please check your details and try again.";
-    return Response.json({ error: firstError }, { status: 400 });
+    // Only our own wording reaches the client, never Zod's default messages.
+    const first = Object.values(parsed.error.flatten().fieldErrors).flat()[0];
+    return Response.json({ error: first === EMAIL_ERROR || first === MESSAGE_ERROR ? first : GENERIC_ERROR }, { status: 400 });
   }
 
   const { email, message } = parsed.data;
@@ -59,42 +71,24 @@ export async function POST(req: NextRequest) {
   await prisma.supportTicket.create({ data: { email, message } });
 
   // ── Send notification email ─────────────────────────────────────────────────
-  // Fire-and-forget — a failed email never blocks the user's success response.
-  // The ticket is already saved to the DB, so no data is lost if Resend is down.
+  // A failed email never blocks the user's success response: the ticket is already saved to the
+  // DB, so no data is lost if SES is down. Awaited so the send is not cut off after the response.
   //
-  // SENDER / RECIPIENT CONFIG:
-  // Both addresses are driven by env vars so delivery can be changed in Vercel
-  // without a code deploy.
-  //
-  // RESEND_FROM_ADDRESS — must be a Resend-verified sender domain address.
-  //   Sandbox fallback "onboarding@resend.dev" only delivers to the Resend
-  //   account email. Set a verified domain address here
-  //   for production delivery to any recipient.
-  //
-  // RESEND_TO_ADDRESS — the inbox that receives support tickets.
-  //   Defaults to contact@opsisx.com. While in sandbox mode, this must match
-  //   your Resend account email OR be added as a verified contact in the Resend
-  //   dashboard (Contacts → Add Contact).
-  const FROM_ADDRESS = process.env.RESEND_FROM_ADDRESS ?? "onboarding@resend.dev";
-  const TO_ADDRESS   = process.env.RESEND_TO_ADDRESS   ?? "contact@opsisx.com";
+  // EMAIL_FROM          — sender; must be an SES-verified identity (default support@travalbee.com).
+  // SUPPORT_EMAIL_TO    — the inbox that receives support tickets (default contact@opsisx.com).
+  const TO_ADDRESS = process.env.SUPPORT_EMAIL_TO ?? "contact@opsisx.com";
 
-  if (!process.env.RESEND_API_KEY) {
-    console.error("[support] RESEND_API_KEY is not set — email will not be sent. Ticket saved to DB.");
-  } else {
-    const resend = new Resend(process.env.RESEND_API_KEY);
-    // Visitor-supplied text is escaped so it cannot inject markup or links into our inbox.
-    const esc = (s: string) =>
-      s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-    const safeEmail   = esc(email);
-    const safeMessage = esc(message);
-    // Awaited: a serverless function can be frozen right after the response, dropping a
-    // background send. The ticket is already saved, so a failure here is logged, never surfaced.
-    try {
-    const result = await resend.emails.send({
-      from:    FROM_ADDRESS,
+  // Visitor-supplied text is escaped so it cannot inject markup or links into our inbox.
+  const esc = (s: string) =>
+    s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  const safeEmail   = esc(email);
+  const safeMessage = esc(message);
+  try {
+    await sendEmail({
       to:      TO_ADDRESS,
       replyTo: email,
       subject: `New Support Ticket — ${email}`,
+      text:    `From: ${email}\n\n${message}\n\nReply directly to this email to respond to the client.`,
       html: `
         <div style="font-family:Georgia,serif;max-width:600px;margin:0 auto;padding:32px;background:#F5F0E8;color:#0A0A0A;">
           <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#6B6B6B;margin:0 0 8px;">
@@ -123,16 +117,12 @@ export async function POST(req: NextRequest) {
         </div>
       `,
     });
-    if (result.error) throw result.error;
-    } catch (err: unknown) {
-      // Log the full Resend error so Vercel logs show exactly why delivery failed.
-      // Common causes: sandbox domain sending to unverified recipient (ValidationError),
-      // invalid/missing API key (AuthenticationError), or rate limit (RateLimitExceededError).
-      const detail = err instanceof Error
-        ? `${err.name}: ${err.message}`
-        : JSON.stringify(err);
-      console.error(`[support] Resend delivery failed — from: ${FROM_ADDRESS}, to: ${TO_ADDRESS} — ${detail}`);
-    }
+  } catch (err: unknown) {
+    // Common causes: unverified sender identity, SES sandbox recipient restrictions, missing
+    // ses:SendEmail permission on the task role, or throttling. SES messages can quote the
+    // visitor's address, so only the error name and HTTP status are logged.
+    const status = (err as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode;
+    logEvent("support_email_failed", { errorName: err instanceof Error ? err.name : "unknown", status }, "error");
   }
 
   return Response.json({ success: true });

@@ -1,4 +1,3 @@
-import { withSentryConfig } from "@sentry/nextjs";
 import withSerwist from "@serwist/next";
 
 const withSerwistConfig = withSerwist({
@@ -16,7 +15,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com https://images.unsplash.com https://img.clerk.com",
-  "connect-src 'self' https://maps.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.travalbee.com https://api.stripe.com https://*.ingest.us.sentry.io",
+  "connect-src 'self' https://maps.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.travalbee.com https://api.stripe.com",
   "frame-src https://js.stripe.com https://challenges.cloudflare.com https://*.clerk.accounts.dev https://clerk.travalbee.com",
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
@@ -26,7 +25,11 @@ const csp = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Self-contained server (.next/standalone) for the Docker image.
+  output: "standalone",
   poweredByHeader: false,
+  // Loads src/instrumentation.ts (SIGTERM drain). Next 14 needs this flag; Next 15 enables it by default.
+  experimental: { instrumentationHook: true },
   images: {
     remotePatterns: [
       {
@@ -48,6 +51,7 @@ const nextConfig = {
         headers: [
           { key: "X-Frame-Options",        value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
           { key: "Content-Security-Policy-Report-Only", value: csp },
           { key: "Referrer-Policy",        value: "strict-origin-when-cross-origin" },
           {
@@ -55,6 +59,27 @@ const nextConfig = {
             value: "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)",
           },
         ],
+      },
+      {
+        // Pages that render from the database on every request but may be shared by CloudFront for an
+        // hour (stale copies are served for a day while it refetches). Same content for every visitor.
+        // Only the HTML document: client-side navigations fetch the React Server Component payload from
+        // the same URL (RSC / Next-Router-Prefetch request headers) and must stay uncacheable.
+        // stale-if-error lets CloudFront keep serving the last good copy for a day if the origin fails.
+        // A failed database read throws in the page, so the error response is a 5xx (see app/news/error.tsx),
+        // and src/preload/server-preload.cjs rewrites any 4xx/5xx for these paths to `private, no-store`.
+        source: "/news/:path*",
+        missing: [
+          { type: "header", key: "rsc" },
+          { type: "header", key: "next-router-prefetch" },
+        ],
+        headers: [{ key: "Cache-Control", value: "public, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400" }],
+      },
+      {
+        // The service worker must be revalidated on every visit, or a stale copy keeps stale pages alive
+        // on every phone. (Its precache entries are hashed and safe to keep.)
+        source: "/sw.js",
+        headers: [{ key: "Cache-Control", value: "public, max-age=0, must-revalidate" }],
       },
       {
         // Private API responses must never be stored by a shared cache (photo and map proxies set their own long public caching, which saves billed Google calls).
@@ -65,40 +90,4 @@ const nextConfig = {
   },
 };
 
-export default withSentryConfig(withSerwistConfig(nextConfig), {
-  // For all available options, see:
-  // https://www.npmjs.com/package/@sentry/webpack-plugin#options
-
-  org: "seek-wander",
-
-  project: "javascript-nextjs-ss",
-
-  // Only print logs for uploading source maps in CI
-  silent: !process.env.CI,
-
-  // For all available options, see:
-  // https://docs.sentry.io/platforms/javascript/guides/nextjs/manual-setup/
-
-  // Upload a larger set of source maps for prettier stack traces (increases build time)
-  widenClientFileUpload: true,
-
-  // Uncomment to route browser requests to Sentry through a Next.js rewrite to circumvent ad-blockers.
-  // This can increase your server load as well as your hosting bill.
-  // Note: Check that the configured route will not match with your Next.js middleware, otherwise reporting of client-
-  // side errors will fail.
-  // tunnelRoute: "/monitoring",
-
-  webpack: {
-    // Enables automatic instrumentation of Vercel Cron Monitors. (Does not yet work with App Router route handlers.)
-    // See the following for more information:
-    // https://docs.sentry.io/product/crons/
-    // https://vercel.com/docs/cron-jobs
-    automaticVercelMonitors: true,
-
-    // Tree-shaking options for reducing bundle size
-    treeshake: {
-      // Automatically tree-shake Sentry logger statements to reduce bundle size
-      removeDebugLogging: true,
-    },
-  },
-});
+export default withSerwistConfig(nextConfig);

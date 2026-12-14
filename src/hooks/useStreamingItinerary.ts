@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import type {
   DayPlan,
   ItineraryRequest,
@@ -419,6 +419,9 @@ export function useStreamingItinerary() {
                   totalDays: Number(event.totalDays) || data.duration,
                   completedDays: daysRef.current.length,
                 });
+                break;
+
+              case "ping": // heartbeat — keeps proxies from timing out an idle stream
                 break;
 
               case "enriching":

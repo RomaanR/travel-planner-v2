@@ -1,0 +1,100 @@
+name: Deploy
+
+# Builds the ARM64 image on a native ARM runner, pushes it to ECR and rolls out the ECS service.
+# AWS access is OIDC only (no stored keys). The role trusts this repo on refs/heads/main, so this
+# workflow can deploy only from main.
+#
+# Required repository VARIABLES (public values, Settings > Secrets and variables > Actions > Variables):
+#   NEXT_PUBLIC_APP_URL                  e.g. https://staging.travalbee.com (travalbee.com at cutover)
+#   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY    pk_test_... for staging, pk_live_... at cutover
+#   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY      referrer-restricted browser key
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "infra/**"
+      - "**.md"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-2
+  ROLE_ARN: arn:aws:iam::058101181004:role/travalbee-github-deploy
+  ECR_REPOSITORY: travalbee
+  ECS_CLUSTER: travalbee
+  ECS_SERVICE: travalbee-app
+  ECS_FAMILY: travalbee-app
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: check
+    # Native ARM64 runner: the production target is ARM64 (ECS Fargate Graviton), no emulation.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check build variables
+        env:
+          APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL }}
+          CLERK_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          MAPS_KEY: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+        run: |
+          for v in APP_URL CLERK_KEY MAPS_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Repository variable for $v is not set"; exit 1; fi
+          done
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
+            NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Register new task definition and roll out
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Clone the family's latest revision with only the image changed.
+          aws ecs describe-task-definition --task-definition "$ECS_FAMILY" --query taskDefinition > td.json
+          jq --arg img "$IMAGE" '
+            del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+            | .containerDefinitions[0].image = $img' td.json > new-td.json
+          NEW_ARN=$(aws ecs register-task-definition --cli-input-json file://new-td.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "Registered $NEW_ARN"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+            --task-definition "$NEW_ARN" > /dev/null
+          # Waits for the rollout; with desired count 0 (pre-cutover) this returns at once.
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+          echo "Deployed $IMAGE"

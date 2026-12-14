@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useJsApiLoader } from "@react-google-maps/api";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import { ArrowRight } from "lucide-react";
 import { AUTOCOMPLETE_FIELDS, readSelectedDestination, type SelectedDestination } from "@/lib/placeSelection";
 import { plannerHref } from "@/lib/plannerLink";

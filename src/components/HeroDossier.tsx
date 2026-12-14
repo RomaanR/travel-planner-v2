@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { track } from "@vercel/analytics";
+import { track } from "@/lib/analytics";
 import { ArrowRight } from "lucide-react";
 import { PARIS_DOSSIER, type DossierDay } from "@/content/heroDossier";
 import { parseDateLocal } from "@/lib/dateUtils";

@@ -1,4 +1,4 @@
-import * as Sentry from "@sentry/nextjs";
+import { reportError } from "@/lib/log";
 import { prisma } from "@/lib/db";
 import { ALL_COUNTRIES, countryByCode } from "./countries";
 import { type ParsedAdvisory, type ParsedItem, parseCanada, parseFcdo, parseGdacs, parseState } from "./sources";
@@ -65,8 +65,7 @@ async function runFeed(feed: string, work: (state: { etag: string | null; lastMo
     return { feed, status, added: out.added };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    console.error(`[news] ${feed} failed:`, message);
-    Sentry.withScope((scope) => { scope.setTag("news_feed", feed); Sentry.captureException(err); });
+    reportError(err, { where: "news/ingest", feed });
     await recordState(feed, { status: "error", added: 0, error: message.slice(0, 300) });
     return { feed, status: "error", added: 0, error: message };
   }
