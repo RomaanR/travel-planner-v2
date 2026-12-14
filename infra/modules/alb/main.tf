@@ -211,3 +211,13 @@ output "target_group_arn" {
 output "listener_arn" {
   value = aws_lb_listener.https.arn
 }
+
+// CloudWatch dimension values (AWS/ApplicationELB): the part of the ARN after "loadbalancer/" and after the
+// last ":" respectively.
+output "alb_arn_suffix" {
+  value = aws_lb.this.arn_suffix
+}
+
+output "target_group_arn_suffix" {
+  value = aws_lb_target_group.app.arn_suffix
+}

@@ -8,6 +8,12 @@ variable "cutover" {
   default     = false
 }
 
+variable "alert_email" {
+  description = "Mailbox for alarm notifications. No default: pass with -var or a gitignored tfvars file; never commit it."
+  type        = string
+  sensitive   = true
+}
+
 variable "origin_verify_previous" {
   description = "Previous X-Origin-Verify value, set only during a rotation so the ALB accepts old and new."
   type        = string
@@ -222,6 +228,20 @@ module "cloudfront" {
   price_class = "PriceClass_100"
 }
 
+// Alarms for the app, ECS and ALB. CloudFront alarms are not possible (see the module). The no-healthy-target
+// alarm is off until cutover, while the service has no tasks.
+module "observability" {
+  source                    = "../../modules/observability"
+  name                      = local.project
+  alert_email               = var.alert_email
+  log_group_name            = module.ecs_service.log_group_name
+  cluster_name              = module.ecs_service.cluster_name
+  service_name              = module.ecs_service.service_name
+  alb_arn_suffix            = module.alb.alb_arn_suffix
+  target_group_arn_suffix   = module.alb.target_group_arn_suffix
+  alarm_on_no_running_tasks = var.cutover
+}
+
 // Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
 // certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
 import {
@@ -289,6 +309,10 @@ output "cloudfront_domain_name" {
 
 output "waf_web_acl_arn" {
   value = module.waf.web_acl_arn
+}
+
+output "alarms_topic_arn" {
+  value = module.observability.alarms_topic_arn
 }
 
 output "staging_url" {

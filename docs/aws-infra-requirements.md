@@ -331,6 +331,38 @@ work. Unhandled server-render errors (Next 14 has no error hook) reach the log o
 
 Product analytics events are `{ $.name = "analytics" }` (fields `event`, `props`; no IP, no user id).
 
+Built in `infra/modules/observability` (S2 step 5). Metric filters publish to namespace `TravalBee/App` (metric name =
+row key); alarms are named `travalbee-<key>` with dashes and notify the SNS topic `travalbee-alarms` (email
+subscription; confirm the link after apply).
+
+| Row | Metric / alarm | Threshold |
+|-----|----------------|-----------|
+| Any application error | `app_error` | >= 5 in 5 min |
+| Stripe webhook failed | `stripe_webhook_failed` (also notifies on recovery) | >= 1 in 5 min |
+| Stripe object with no linked user | `stripe_unlinked_user` | >= 1 in 5 min |
+| Stripe dispute | `stripe_dispute` | >= 1 in 5 min |
+| News feed failure (`cron_news_complete` with `failed > 0`) | `news_feed_failed` | >= 1 in 24 h |
+| `news/ingest` lines | `news_ingest_error`, metric only | none |
+| Itinerary generation failed | `itinerary_failed` | >= 5 in 15 min |
+| Support email not delivered | `support_email_failed` | >= 1 in 5 min |
+| Missing client IP | `client_ip_missing` (also notifies on recovery) | >= 1 in 5 min |
+| Rate limiter unreachable | `ratelimit_unavailable` (also notifies on recovery) | >= 1 in 5 min |
+| Debug opt-in left on | `untrusted_client_ip_enabled` | >= 1 in 5 min |
+| Body guard rejections | `body_guard_rejected` | >= 100 in 5 min |
+| Aborted requests | `request_aborted`, metric only | none |
+
+Infrastructure alarms (us-east-2): `travalbee-no-healthy-hosts` (ALB `HealthyHostCount` < 1 for 2 of 2 minutes; created
+only when `alarm_on_no_running_tasks` is true, wired to `cutover`), `travalbee-ecs-cpu-high` and
+`travalbee-ecs-memory-high` (> 85% for 3 of 3 five-minute periods), `travalbee-alb-target-5xx` and
+`travalbee-alb-elb-5xx` (>= 10 in 5 min). No data never alarms, except the healthy-host alarm.
+
+Not built: CloudFront alarms (the metrics are in us-east-1, an alarm can notify only a topic in its own Region, and the
+organization policy allows no SNS in us-east-1; the ALB 5xx alarms and the WAF rule metrics stand in), a dashboard
+(billed), ECS `RunningTaskCount` (needs Container Insights, billed per metric), and "shutdown that did not finish"
+(a metric filter cannot express a missing line). Analytics events have no metric. Totals: 13 filters (metrics, about
+$0.30 a month each) and 15 alarms now (16 with the healthy-host alarm; about $0.10 each), roughly $5.5 a month.
+
+
 ### Cost reconciliation
 
 `CostLog.aiCost` uses the Sonnet list price ($3 / $15 per million tokens, `src/app/api/itinerary-stream/route.ts`).

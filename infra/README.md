@@ -20,10 +20,12 @@ infra/
                     CI deploy (clone of the latest revision) or a manual `aws ecs update-service`.
     waf/            WAFv2 web ACL, scope CLOUDFRONT (us-east-1): managed groups + per-IP rate rules (S2 step 4)
     cloudfront/     distribution, cache policies, behaviours, staging alias records (S2 step 4)
+    observability/  SNS topic travalbee-alarms (email), log metric filters, ECS and ALB alarms (S2 step 5)
+                    No CloudFront alarms: SNS is not allowed in us-east-1. Needs -var alert_email=<mailbox>.
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
 ```
 
-Modules still planned for `envs/prod` (S2): `observability`, `bedrock-access`, `scheduler-crons`.
+Modules still planned for `envs/prod` (S2): `bedrock-access`, `scheduler-crons`.
 
 ## Rules
 
