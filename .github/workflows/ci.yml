@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  # Called by deploy.yml, which runs on every push to main (so CI is not triggered twice there).
+  workflow_call:
 
 jobs:
   check:
