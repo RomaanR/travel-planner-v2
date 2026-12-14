@@ -1,5 +1,6 @@
 // Production stack, composed from modules. S2 adds the network, ECS, ALB, CloudFront and the
-// rest; so far: DNS, the certificates and SES identity requested in S0, then the network and ECR.
+// rest; so far: DNS, the certificates and SES identity requested in S0, then the network, ECR, secrets,
+// ALB, ECS service and (S2 step 4) the WAF web ACL and CloudFront distribution.
 
 variable "cutover" {
   description = "Set true at cutover: autoscaling minimum becomes 2 tasks (also set the service desired count)."
@@ -95,6 +96,20 @@ module "cert_origin" {
   zone_id     = module.dns.zone_id
 }
 
+// The same host names again as an ALB certificate (us-east-2). CloudFront forwards the viewer's Host header
+// to the origin, and AWS then requires the origin's certificate to match that host, so the ALB must also
+// present staging.<domain> and the others, not only origin.<domain>. ACM's DNS validation CNAMEs are the
+// same in every Region, so this certificate reuses the records cert_cloudfront already created.
+// TODO(S4): www joins here together with cert_cloudfront.
+module "cert_viewer_hosts" {
+  source                    = "../../modules/acm-certificate"
+  domain_name               = var.domain
+  subject_alternative_names = ["preview.${var.domain}", "staging.${var.domain}"]
+  zone_id                   = module.dns.zone_id
+  create_validation_records = false
+  depends_on                = [module.cert_cloudfront]
+}
+
 module "ses" {
   source  = "../../modules/ses-domain"
   domain  = var.domain
@@ -142,6 +157,8 @@ module "alb" {
   origin_domain        = "origin.${var.domain}"
   // Turn deletion protection on at cutover.
   deletion_protection = false
+  // Chosen by SNI for requests that arrive with a viewer Host (staging.<domain>, ...), see cert_viewer_hosts.
+  additional_certificate_arns = [module.cert_viewer_hosts.arn]
 }
 
 // Starts with no tasks (no image exists yet). At cutover: push an image, set cutover = true and the
@@ -167,8 +184,42 @@ module "ecs_service" {
     SUPPORT_EMAIL_TO    = "contact@opsisx.com"
   }
 
-  // The listener rule must exist before ECS attaches the target group.
-  depends_on = [module.alb]
+  // Ordering (the listener rule must exist before ECS attaches the target group) is carried by the
+  // alb module's target_group_arn output (output-level depends_on). A module-level depends_on here would
+  // defer every data source in the module whenever the ALB has any pending change, which showed up as
+  // a task definition replacement and IAM policy rewrites in the plan.
+}
+
+// Web ACL for CloudFront. Scope CLOUDFRONT exists only in us-east-1.
+module "waf" {
+  source    = "../../modules/waf"
+  providers = { aws = aws.us_east_1 }
+  name      = "${local.project}-cloudfront"
+}
+
+// Before cutover the distribution serves only staging.<domain>. At cutover (cutover = true) the apex joins
+// the aliases (it is on the certificate). www is not on the certificate yet: it is a CNAME to Vercel, whose
+// CAA lookup refuses Amazon, so ACM could not validate it.
+// TODO(S4 cutover), none of it built yet:
+//   1. issue the replacement certificate that includes www (cert_cloudfront and cert_viewer_hosts) and add
+//      "www.${var.domain}" to the aliases below;
+//   2. in local.records replace apex_a and www by alias records to this distribution: add both names to
+//      alias_record_names, and drop apex_a/www (and the Vercel wildcard if nothing else needs it) from the
+//      dns module in the same apply, because an alias cannot share a name with a CNAME.
+// The staging record is the only one created now (A and AAAA; staging has nothing but a CAA record today).
+module "cloudfront" {
+  source              = "../../modules/cloudfront"
+  name                = local.project
+  origin_domain       = "origin.${var.domain}"
+  origin_verify_value = module.secrets.origin_verify_value
+  certificate_arn     = module.cert_cloudfront.arn
+  aliases             = var.cutover ? [var.domain, "staging.${var.domain}"] : ["staging.${var.domain}"]
+  alias_record_names  = ["staging.${var.domain}"]
+  zone_id             = module.dns.zone_id
+  web_acl_arn         = module.waf.web_acl_arn
+  // CloudFront bills per Region group. PriceClass_100 (North America, Europe) is the cheapest;
+  // viewers elsewhere are still served, only from a farther edge. Change if Asia matters.
+  price_class = "PriceClass_100"
 }
 
 // Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
@@ -226,4 +277,20 @@ output "ecs_cluster_name" {
 
 output "ecs_service_name" {
   value = module.ecs_service.service_name
+}
+
+output "cloudfront_distribution_id" {
+  value = module.cloudfront.distribution_id
+}
+
+output "cloudfront_domain_name" {
+  value = module.cloudfront.domain_name
+}
+
+output "waf_web_acl_arn" {
+  value = module.waf.web_acl_arn
+}
+
+output "staging_url" {
+  value = "https://staging.${var.domain}"
 }

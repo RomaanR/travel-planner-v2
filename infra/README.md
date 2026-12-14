@@ -18,11 +18,12 @@ infra/
     ecs-service/    cluster travalbee, service travalbee-app (Fargate ARM64), roles, logs, autoscaling (S2 step 3)
                     The service ignores task_definition: Terraform changes to env/secrets/roles reach it only via a
                     CI deploy (clone of the latest revision) or a manual `aws ecs update-service`.
+    waf/            WAFv2 web ACL, scope CLOUDFRONT (us-east-1): managed groups + per-IP rate rules (S2 step 4)
+    cloudfront/     distribution, cache policies, behaviours, staging alias records (S2 step 4)
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
 ```
 
-Modules still planned for `envs/prod` (S2): `cloudfront-waf`,
-`observability`, `bedrock-access`, `scheduler-crons`.
+Modules still planned for `envs/prod` (S2): `observability`, `bedrock-access`, `scheduler-crons`.
 
 ## Rules
 

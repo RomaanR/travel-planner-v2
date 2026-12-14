@@ -28,6 +28,12 @@ variable "certificate_arn" {
   type        = string
 }
 
+variable "additional_certificate_arns" {
+  description = "Extra ACM certificates (this region) for the listener, chosen by SNI. CloudFront forwards the viewer Host, so the ALB must present a certificate for the viewer host names as well as origin_domain."
+  type        = list(string)
+  default     = []
+}
+
 variable "origin_verify_values" {
   description = "Accepted X-Origin-Verify values (one, or two during rotation)."
   type        = list(string)
@@ -126,6 +132,14 @@ resource "aws_lb_listener" "https" {
   }
 }
 
+// count (not for_each): the certificate ARNs are unknown until the certificates are issued.
+resource "aws_lb_listener_certificate" "additional" {
+  count = length(var.additional_certificate_arns)
+
+  listener_arn    = aws_lb_listener.https.arn
+  certificate_arn = var.additional_certificate_arns[count.index]
+}
+
 // /api/ready runs a database query and is public in the app; CloudFront forwards /api/*, so the
 // ALB refuses it. The deployment gate calls it from inside the container (ECS Exec). Evaluated before
 // the forwarding rule (lower number first), so a request with a valid X-Origin-Verify still gets 404.
@@ -190,6 +204,8 @@ output "alb_dns_name" {
 
 output "target_group_arn" {
   value = aws_lb_target_group.app.arn
+  // ECS may attach the target group only once a listener rule routes to it.
+  depends_on = [aws_lb_listener_rule.origin_verified]
 }
 
 output "listener_arn" {
