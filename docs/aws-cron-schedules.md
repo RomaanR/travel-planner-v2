@@ -46,3 +46,29 @@ generates the secret without storing it in state (write-only), so it cannot be p
 - A deploy's SIGTERM waits for a running job like any other background work (up to the drain budget).
 - **Retry policy: 0 or 1 retries** (the schedule's retry policy, or one retry inside the Lambda). The jobs are idempotent and a `202` is the normal response, so
   a retry only matters if the request itself failed (network, `5xx` from CloudFront/ALB, no healthy task).
+
+### Built in S2 step 6 (`infra/modules/cron-scheduler`)
+
+- **Lambda `travalbee-cron-invoker`**: Node 22, arm64, 128 MB, not in a VPC, source in `infra/modules/cron-scheduler/src/index.mjs`
+  (unit tests: `node --test infra/modules/cron-scheduler/src/index.test.mjs`). Event `{"job":"cleanup"|"news"}`; any other
+  value is rejected before a request is made. It reads `CRON_SECRET` from SSM at every run (no cache) using
+  the SDK bundled with the runtime, sends `GET <BASE_URL>/api/cron/<job>` with the bearer header, and treats only `202` as
+  success. Anything else throws, after one JSON log line `{"name":"cron_invoke","job","attempt","status","outcome"}` (never the
+  secret or the header). `BASE_URL` is a plain environment variable: `https://staging.travalbee.com` before cutover,
+  `https://travalbee.com` after (`var.cutover`).
+- **Retry design**: one retry inside the Lambda, after 2 s, on a network error or `5xx` only (not `401` or other `4xx`). The
+  schedule's retry policy and the Lambda's asynchronous-invoke retries are both set to 0, so a failing run is not repeated by
+  three layers.
+- **Timeout arithmetic (worst case)**: secret read 3 s + attempt 5 s + backoff 2 s + attempt 5 s = 15 s. Lambda timeout is
+  **20 s** (5 s margin). The 5 s attempt timeout is generous because the app answers `202` in milliseconds. If you change one
+  number, change the other (constants at the top of `index.mjs`, `timeout` in `main.tf`).
+- **IAM**: the Lambda role may write only its own log group and call `ssm:GetParameter` on the `CRON_SECRET` parameter ARN.
+  The parameter uses the default `aws/ssm` key, so no `kms:Decrypt` grant exists. The scheduler role (trusted by
+  `scheduler.amazonaws.com`, `aws:SourceAccount`) may call `lambda:InvokeFunction` on this one function.
+- **Schedules** (group `travalbee`, UTC, no flexible window): `travalbee-cron-cleanup` `cron(0 0 * * ? *)` and
+  `travalbee-cron-news` `cron(30 5 * * ? *)`. Their `state` is `DISABLED` until `cutover = true`, because staging has no
+  running tasks and the real database comes last. Enabling them is part of the cutover apply.
+- **Alarms** (topic `travalbee-alarms`): `travalbee-cron-invoker-errors` (Lambda `Errors` >= 1 in 5 min). `travalbee-cron-news-missing`
+  (no `cron_news_complete` line for 26 hours, using the new metric filter of the same name in the observability module)
+  exists only when `alarm_on_cron_missing` is true (wired to `cutover`). No absence alarm for the cleanup job.
+- The log group `/aws/lambda/travalbee-cron-invoker` is created by Terraform with 30-day retention.

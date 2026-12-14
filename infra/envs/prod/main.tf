@@ -242,6 +242,18 @@ module "observability" {
   alarm_on_no_running_tasks = var.cutover
 }
 
+// EventBridge Scheduler -> Lambda invoker -> the app's /api/cron/* endpoints. Before cutover the schedules exist but
+// are DISABLED and the base URL is staging (no tasks run there); at cutover they fire against the apex.
+module "cron_scheduler" {
+  source                = "../../modules/cron-scheduler"
+  name                  = local.project
+  base_url              = var.cutover ? "https://${var.domain}" : "https://staging.${var.domain}"
+  secret_parameter_arn  = module.secrets.parameter_arns["CRON_SECRET"]
+  alarm_topic_arn       = module.observability.alarms_topic_arn
+  schedules_enabled     = var.cutover
+  alarm_on_cron_missing = var.cutover
+}
+
 // Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
 // certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
 import {
@@ -313,6 +325,10 @@ output "waf_web_acl_arn" {
 
 output "alarms_topic_arn" {
   value = module.observability.alarms_topic_arn
+}
+
+output "cron_invoker_function_name" {
+  value = module.cron_scheduler.function_name
 }
 
 output "staging_url" {

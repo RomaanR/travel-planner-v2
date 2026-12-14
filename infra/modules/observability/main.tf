@@ -11,7 +11,7 @@
 // The log group belongs to the ecs-service module; it is only referenced here by name.
 //
 // Cost (estimate): standard alarm about $0.10 a month, custom metric from a filter about $0.30 a month.
-// Quotas: 100 metric filters per log group (13 used), 5000 alarms per Region.
+// Quotas: 100 metric filters per log group (14 used), 5000 alarms per Region.
 
 variable "name" {
   description = "Prefix for the topic and alarm names, for example travalbee."
@@ -72,6 +72,7 @@ locals {
     stripe_unlinked_user        = { pattern = "{ $.where = \"billing\" }", description = "Stripe object with no linked user", threshold = 1, period = 300 }
     stripe_dispute              = { pattern = "{ $.name = \"stripe_dispute\" }", description = "Stripe dispute opened or updated", threshold = 1, period = 300 }
     news_feed_failed            = { pattern = "{ $.name = \"cron_news_complete\" && $.failed > 0 }", description = "News ingest finished with failed feeds", threshold = 1, period = 86400 }
+    cron_news_complete          = { pattern = "{ $.name = \"cron_news_complete\" }", description = "News ingest finished (metric only; the absence alarm is in modules/cron-scheduler)", threshold = null }
     news_ingest_error           = { pattern = "{ $.where = \"news/ingest\" }", description = "News ingest error lines (metric only)", threshold = null }
     itinerary_failed            = { pattern = "{ $.where = \"itinerary-stream\" }", description = "Itinerary generation failed", threshold = 5, period = 900 }
     support_email_failed        = { pattern = "{ $.name = \"support_email_failed\" }", description = "Support email not delivered", threshold = 1, period = 300 }

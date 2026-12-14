@@ -342,6 +342,7 @@ subscription; confirm the link after apply).
 | Stripe object with no linked user | `stripe_unlinked_user` | >= 1 in 5 min |
 | Stripe dispute | `stripe_dispute` | >= 1 in 5 min |
 | News feed failure (`cron_news_complete` with `failed > 0`) | `news_feed_failed` | >= 1 in 24 h |
+| News ingest finished | `cron_news_complete`, metric only (feeds the absence alarm below) | none |
 | `news/ingest` lines | `news_ingest_error`, metric only | none |
 | Itinerary generation failed | `itinerary_failed` | >= 5 in 15 min |
 | Support email not delivered | `support_email_failed` | >= 1 in 5 min |
@@ -356,11 +357,17 @@ only when `alarm_on_no_running_tasks` is true, wired to `cutover`), `travalbee-e
 `travalbee-ecs-memory-high` (> 85% for 3 of 3 five-minute periods), `travalbee-alb-target-5xx` and
 `travalbee-alb-elb-5xx` (>= 10 in 5 min). No data never alarms, except the healthy-host alarm.
 
+Cron alarms (built in `infra/modules/cron-scheduler`, S2 step 6): `travalbee-cron-invoker-errors` (Lambda `Errors` >= 1 in
+5 min, also notifies on recovery) and `travalbee-cron-news-missing` (no `cron_news_complete` line for 26 hours: Sum < 1
+in each of 26 one-hour periods, missing data breaching; created only when `alarm_on_cron_missing` is true, wired to
+`cutover`). There is no absence alarm for the cleanup job.
+
 Not built: CloudFront alarms (the metrics are in us-east-1, an alarm can notify only a topic in its own Region, and the
 organization policy allows no SNS in us-east-1; the ALB 5xx alarms and the WAF rule metrics stand in), a dashboard
 (billed), ECS `RunningTaskCount` (needs Container Insights, billed per metric), and "shutdown that did not finish"
-(a metric filter cannot express a missing line). Analytics events have no metric. Totals: 13 filters (metrics, about
-$0.30 a month each) and 15 alarms now (16 with the healthy-host alarm; about $0.10 each), roughly $5.5 a month.
+(a metric filter cannot express a missing line). Analytics events have no metric. Totals: 14 filters (metrics, about
+$0.30 a month each) and 16 alarms now (17 with the healthy-host alarm, 18 with the news-missing alarm; about $0.10
+each), roughly $6 a month.
 
 
 ### Cost reconciliation
