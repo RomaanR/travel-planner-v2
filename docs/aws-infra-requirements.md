@@ -55,6 +55,20 @@ reach the app even when they are not part of the cache key.
 | `/api/*` (everything else) | caching disabled, all HTTP methods | forward `Authorization`, cookies, query string. The app sends `Cache-Control: private, no-store` |
 | everything else | caching disabled | Clerk makes these pages per-user. Forward cookies and query string |
 
+- **Terraform (`modules/cloudfront`, S2 step 4).** The table above is implemented as one custom cache policy per row
+  (`travalbee-<row>`; `/_next/static/*` uses the managed `CachingOptimized`, `/api/*` and the default the managed
+  `CachingDisabled`). The unhashed files of the `public/` row are the `public_file_paths` variable (`/country-photos/*`,
+  `/flags/*`, `/sample/*`, `/icon-*.png`, `/apple-icon.png`, `/icon.png`, `/favicon*`, `/bee*.png`,
+  `/how-it-works-poster.jpg`); a new unhashed file with another name needs a pattern there, otherwise it is simply not
+  cached. `/news` caching can be switched off with the module variable `cache_news = false`. **Before cutover, check
+  that `/news` carries no `Set-Cookie`** (`curl -sI https://staging.travalbee.com/news`): CloudFront stores
+  response cookies with a cached object. Before cutover the distribution serves only `staging.travalbee.com`
+  (aliases are gated on the root variable `cutover`).
+- **Forwarded Host and the ALB certificate.** The origin request policy forwards the viewer's `Host`, and AWS then
+  requires the origin to present a certificate that matches the viewer host, not only the origin domain name. The ALB
+  therefore also carries a certificate for the viewer host names (`cert_viewer_hosts`, attached to the listener,
+  selected by SNI) next to the `origin.travalbee.com` one. When `www` joins the CloudFront certificate it must join
+  this one too.
 - **Authorization must be forwarded for `/api/cron/*`** (the schedules send `Authorization: Bearer <CRON_SECRET>`).
 - **HSTS:** the app already sends `Strict-Transport-Security: max-age=63072000; includeSubDomains`. The CloudFront
   response headers policy must not add a second one.
@@ -63,7 +77,10 @@ reach the app even when they are not part of the cache key.
   less); do not rely on a default. The response timeout is a gap timeout between bytes, not a total, and the app
   writes a heartbeat line every 15 s, so the stream is never silent for more than 15 s. Verify the allowed
   values and quotas against the current CloudFront documentation when setting them (raising a value above its
-  default needs a quota increase). The **ALB idle timeout
+  default needs a quota increase). Checked on 2026-12-14: the documented range is 1 to 120 s for the response
+  timeout (default 30 s) and 1 to 300 s for the keep-alive timeout (default 5 s), and this account's Service Quotas
+  already show 120 and 300, so 60 s needs no increase. No response completion timeout is set (it is a total and
+  would cut the 290 s stream). The **ALB idle timeout
   must be at least 330 s** (it also counts silent gaps; the heartbeat covers this too). The container sets Node's
   keep-alive to 335 s (`KEEP_ALIVE_TIMEOUT=335000`, Dockerfile), which must stay above the ALB idle timeout,
   otherwise the ALB reuses connections Node has just closed and returns intermittent 502s. (The CloudFront origin
@@ -134,6 +151,14 @@ reach the app even when they are not part of the cache key.
   A public IPv4 address on Fargate is billed hourly (about $0.005 per task per hour).
 
 ### WAF, connection limits and request bodies
+
+**Terraform (`modules/waf`, scope CLOUDFRONT, us-east-1).** Default allow. In order: AWS IP reputation list, rate rules
+(per IP over 5 minutes: `/api/events` 300, `/api/itinerary-stream` 20, `/api/support` 10, all paths 2,000; the
+numbers are module variables), AWS Known Bad Inputs, AWS Common with `SizeRestrictions_BODY` overridden to Count
+(it blocks bodies over 8 KB, while the save action legitimately posts up to 1 MiB and CloudFront WAF sees only
+the first 16 KB). Metrics and sampled requests are on for every rule; there is no WAF logging yet. The body
+`SizeConstraint` and `Content-Length` digit rules described below are **not** built: they are an extra layer over the in-app
+guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 bytes (7 digits).
 
 - Rate-based rule for `/api/events`, for example 300 requests per 5 minutes per IP (the app allows 60 per
   minute and silently drops the rest, so this is a backstop for floods).
@@ -305,6 +330,45 @@ work. Unhandled server-render errors (Next 14 has no error hook) reach the log o
 | Shutdown that did not finish | `shutdown_draining` seen with no `shutdown_complete` within 130 s | informational |
 
 Product analytics events are `{ $.name = "analytics" }` (fields `event`, `props`; no IP, no user id).
+
+Built in `infra/modules/observability` (S2 step 5). Metric filters publish to namespace `TravalBee/App` (metric name =
+row key); alarms are named `travalbee-<key>` with dashes and notify the SNS topic `travalbee-alarms` (email
+subscription; confirm the link after apply).
+
+| Row | Metric / alarm | Threshold |
+|-----|----------------|-----------|
+| Any application error | `app_error` | >= 5 in 5 min |
+| Stripe webhook failed | `stripe_webhook_failed` (also notifies on recovery) | >= 1 in 5 min |
+| Stripe object with no linked user | `stripe_unlinked_user` | >= 1 in 5 min |
+| Stripe dispute | `stripe_dispute` | >= 1 in 5 min |
+| News feed failure (`cron_news_complete` with `failed > 0`) | `news_feed_failed` | >= 1 in 24 h |
+| News ingest finished | `cron_news_complete`, metric only (feeds the absence alarm below) | none |
+| `news/ingest` lines | `news_ingest_error`, metric only | none |
+| Itinerary generation failed | `itinerary_failed` | >= 5 in 15 min |
+| Support email not delivered | `support_email_failed` | >= 1 in 5 min |
+| Missing client IP | `client_ip_missing` (also notifies on recovery) | >= 1 in 5 min |
+| Rate limiter unreachable | `ratelimit_unavailable` (also notifies on recovery) | >= 1 in 5 min |
+| Debug opt-in left on | `untrusted_client_ip_enabled` | >= 1 in 5 min |
+| Body guard rejections | `body_guard_rejected` | >= 100 in 5 min |
+| Aborted requests | `request_aborted`, metric only | none |
+
+Infrastructure alarms (us-east-2): `travalbee-no-healthy-hosts` (ALB `HealthyHostCount` < 1 for 2 of 2 minutes; created
+only when `alarm_on_no_running_tasks` is true, wired to `cutover`), `travalbee-ecs-cpu-high` and
+`travalbee-ecs-memory-high` (> 85% for 3 of 3 five-minute periods), `travalbee-alb-target-5xx` and
+`travalbee-alb-elb-5xx` (>= 10 in 5 min). No data never alarms, except the healthy-host alarm.
+
+Cron alarms (built in `infra/modules/cron-scheduler`, S2 step 6): `travalbee-cron-invoker-errors` (Lambda `Errors` >= 1 in
+5 min, also notifies on recovery) and `travalbee-cron-news-missing` (no `cron_news_complete` line for 26 hours: Sum < 1
+in each of 26 one-hour periods, missing data breaching; created only when `alarm_on_cron_missing` is true, wired to
+`cutover`). There is no absence alarm for the cleanup job.
+
+Not built: CloudFront alarms (the metrics are in us-east-1, an alarm can notify only a topic in its own Region, and the
+organization policy allows no SNS in us-east-1; the ALB 5xx alarms and the WAF rule metrics stand in), a dashboard
+(billed), ECS `RunningTaskCount` (needs Container Insights, billed per metric), and "shutdown that did not finish"
+(a metric filter cannot express a missing line). Analytics events have no metric. Totals: 14 filters (metrics, about
+$0.30 a month each) and 16 alarms now (17 with the healthy-host alarm, 18 with the news-missing alarm; about $0.10
+each), roughly $6 a month.
+
 
 ### Cost reconciliation
 

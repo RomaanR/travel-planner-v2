@@ -18,11 +18,17 @@ infra/
     ecs-service/    cluster travalbee, service travalbee-app (Fargate ARM64), roles, logs, autoscaling (S2 step 3)
                     The service ignores task_definition: Terraform changes to env/secrets/roles reach it only via a
                     CI deploy (clone of the latest revision) or a manual `aws ecs update-service`.
+    waf/            WAFv2 web ACL, scope CLOUDFRONT (us-east-1): managed groups + per-IP rate rules (S2 step 4)
+    cloudfront/     distribution, cache policies, behaviours, staging alias records (S2 step 4)
+    observability/  SNS topic travalbee-alarms (email), log metric filters, ECS and ALB alarms (S2 step 5)
+                    No CloudFront alarms: SNS is not allowed in us-east-1. Needs -var alert_email=<mailbox>.
+    cron-scheduler/ EventBridge Scheduler (group travalbee) -> Lambda travalbee-cron-invoker (Node 22, arm64) -> app
+                    /api/cron/*; schedules DISABLED until cutover; alarms on Lambda errors and a missing news run (S2 step 6)
+                    Unit tests: node --test modules/cron-scheduler/src/index.test.mjs
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
 ```
 
-Modules still planned for `envs/prod` (S2): `cloudfront-waf`,
-`observability`, `bedrock-access`, `scheduler-crons`.
+Module still planned for `envs/prod` (S2): `bedrock-access`.
 
 ## Rules
 

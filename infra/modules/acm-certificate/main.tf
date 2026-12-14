@@ -5,6 +5,10 @@
 // The validation resource waits for ISSUED, so the zone must be delegated to Route 53
 // before the first apply. A certificate that ends FAILED cannot be revalidated: replace it
 // (terraform apply -replace=<address>); create_before_destroy keeps the old one until then.
+//
+// ACM's validation CNAME for a name is the same in every Region, so a second certificate for names that
+// already have their records (same account) can set create_validation_records = false and reuse them. Do
+// not do that for the first certificate for a name, and note that deleting the records breaks renewal of both.
 
 variable "domain_name" {
   type = string
@@ -20,6 +24,12 @@ variable "zone_id" {
   type        = string
 }
 
+variable "create_validation_records" {
+  description = "Create the DNS validation records. False when another certificate in the same zone already owns them."
+  type        = bool
+  default     = true
+}
+
 resource "aws_acm_certificate" "this" {
   domain_name               = var.domain_name
   subject_alternative_names = var.subject_alternative_names
@@ -32,13 +42,13 @@ resource "aws_acm_certificate" "this" {
 }
 
 resource "aws_route53_record" "validation" {
-  for_each = {
+  for_each = var.create_validation_records ? {
     for o in aws_acm_certificate.this.domain_validation_options : o.domain_name => {
       name   = o.resource_record_name
       type   = o.resource_record_type
       record = o.resource_record_value
     }
-  }
+  } : {}
 
   zone_id         = var.zone_id
   name            = each.value.name
@@ -50,7 +60,7 @@ resource "aws_route53_record" "validation" {
 
 resource "aws_acm_certificate_validation" "this" {
   certificate_arn         = aws_acm_certificate.this.arn
-  validation_record_fqdns = [for r in aws_route53_record.validation : r.fqdn]
+  validation_record_fqdns = var.create_validation_records ? [for r in aws_route53_record.validation : r.fqdn] : null
 
   timeouts {
     create = "20m"
