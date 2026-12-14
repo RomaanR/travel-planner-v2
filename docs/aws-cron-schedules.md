@@ -22,8 +22,10 @@ Authorization: Bearer <CRON_SECRET>
 ```
 
 `CRON_SECRET` is the same secret the app reads from its environment (`src/lib/cronAuth.ts` compares it in constant
-time). Any other caller gets `401 {"error":"Unauthorized"}`. The invoker Lambda reads `CRON_SECRET` from Secrets
-Manager and sends `Authorization: Bearer <CRON_SECRET>`.
+time). Any other caller gets `401 {"error":"Unauthorized"}`. The invoker Lambda reads `CRON_SECRET` **from SSM
+Parameter Store at run time** (`ssm:GetParameter` with decryption on `/travalbee/prod/CRON_SECRET`) and sends
+`Authorization: Bearer <CRON_SECRET>`. It must **not** take the value from a Lambda environment variable: Terraform
+generates the secret without storing it in state (write-only), so it cannot be passed to another resource.
 
 ## Notes for the infra step
 

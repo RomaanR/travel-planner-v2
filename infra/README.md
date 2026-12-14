@@ -12,11 +12,13 @@ infra/
     dns/ acm-certificate/ ses-domain/   Route 53 zone, ACM certificates, SES identity (S2, applied)
     network/        public-only VPC (no NAT), ALB and task security groups (S2 step 1)
     ecr/            image repository, immutable tags, scan on push (S2 step 1)
+    secrets/        SSM SecureString parameters under /travalbee/prod/*, owner-set or generated (S2 step 2)
+    github-oidc/    GitHub OIDC provider + travalbee-github-deploy role (ECR push, ECS rollout) (S2 step 2)
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap
 ```
 
-Modules still planned for `envs/prod` (S2): `alb`, `ecs-service`, `cloudfront-waf`, `secrets`,
-`observability`, `bedrock-access`, `scheduler-crons`, `github-oidc`.
+Modules still planned for `envs/prod` (S2): `alb`, `ecs-service`, `cloudfront-waf`,
+`observability`, `bedrock-access`, `scheduler-crons`.
 
 ## Rules
 

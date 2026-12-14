@@ -100,6 +100,22 @@ module "ecr" {
   name   = local.project
 }
 
+// App secrets in SSM Parameter Store under /travalbee/prod/*; the owner fills in real values (see the module).
+module "secrets" {
+  source      = "../../modules/secrets"
+  path_prefix = "/travalbee/prod"
+}
+
+// No GitHub OIDC provider existed in the account (checked with `aws iam list-open-id-connect-providers`
+// on 2026-12-14). If another OpsisX stack adds one later, set create_provider = false.
+module "github_oidc" {
+  source          = "../../modules/github-oidc"
+  name            = "${local.project}-github-deploy"
+  repo            = "RomaanR/travel-planner-v2"
+  branch          = "main"
+  create_provider = true
+}
+
 // Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
 // certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
 import {
@@ -130,6 +146,15 @@ output "alb_sg_id" {
 
 output "task_sg_id" {
   value = module.network.task_sg_id
+}
+
+output "secret_parameter_arns" {
+  description = "Secret name -> SSM parameter ARN, for the ECS task definition."
+  value       = module.secrets.parameter_arns
+}
+
+output "github_deploy_role_arn" {
+  value = module.github_oidc.role_arn
 }
 
 output "ecr_repository_url" {
