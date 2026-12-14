@@ -1,0 +1,2 @@
+# Lambda source is hashed by Terraform (archive_file): keep LF on every OS so the hash is stable.
+infra/modules/cron-scheduler/src/** text eol=lf
