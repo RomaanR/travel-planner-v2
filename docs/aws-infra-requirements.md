@@ -8,7 +8,7 @@ What the application code assumes from the AWS side. Everything here is an accep
 ### Origin lock and client IP (rate limits depend on this)
 
 - The ALB security group allows inbound **443 only**, **only from the CloudFront origin-facing managed prefix list**
-  (`com.amazonaws.global.cloudfront.origin_facing`). One rule: the prefix list counts as one rule per entry
+  (`com.amazonaws.global.cloudfront.origin-facing`). One rule: the prefix list counts as one rule per entry
   against the security group's 60-rule quota, so a second rule (port 80) would exceed it. The origin protocol
   is **HTTPS only** and the ALB has **no port-80 listener** that forwards to the app.
 - CloudFront adds a secret header `X-Origin-Verify: <random secret from Secrets Manager>` to every origin request;
@@ -104,11 +104,16 @@ reach the app even when they are not part of the cache key.
 - `/api/ready` (database `SELECT 1`) is for diagnostics and deployment gates only. It is public in the app, so
   **restrict it with an ALB listener rule**: serve `/api/ready` only to VPC sources (a fixed 404 for anything else).
   Because the ALB security group admits only CloudFront (443), a caller inside the VPC cannot reach the ALB at all,
-  so the **deployment gate calls the task directly** (a target IP on port 3000, from a runner or an ECS Exec
-  session in the VPC; the task security group allows the ALB and that caller). The ALB rule stays as defence in
+  so the **deployment gate calls the task through ECS Exec** (`curl http://127.0.0.1:3000/api/ready` inside the
+  container; this needs no security group rule, but the service needs `enableExecuteCommand` and the task role
+  the `ssmmessages` permissions). The ALB rule stays as defence in
   depth against CloudFront forwarding the path (the catch-all `/api/*` behaviour does, so a missing CloudFront
   behaviour is not a control).
 - Run at least two tasks across two AZs; `HOSTNAME=0.0.0.0`, port 3000.
+- **Public IP:** tasks run in public subnets with no NAT, so the service's `network_configuration` **must set
+  `assign_public_ip = true`** (the default is `DISABLED`, and the subnet's `map_public_ip_on_launch` does not apply to
+  Fargate ENIs). Without it the ECR image pull (and every outbound call) through the internet gateway fails.
+  A public IPv4 address on Fargate is billed hourly (about $0.005 per task per hour).
 
 ### WAF, connection limits and request bodies
 
@@ -212,6 +217,11 @@ Already set by the image: `NODE_ENV`, `PORT`, `HOSTNAME`, `KEEP_ALIVE_TIMEOUT`, 
 Optional: `SHUTDOWN_GRACE_MS` (default 10000, see ECS), `BODY_GUARD_LIMIT` (bytes per request on paths that are not
 listed, default 65536), `BODY_GUARD_TOTAL_LIMIT` (bytes, default 67108864), `BODY_GUARD_VIEWER_LIMIT` (bytes, default
 8388608), `MAX_CONNECTIONS` (default 5000).
+
+**Supabase and IPv4.** The VPC is IPv4-only. The Supabase direct host `db.<ref>.supabase.co:5432` is IPv6-only
+unless the IPv4 add-on is bought, so `DIRECT_URL` in the task definition must use the Supabase **session-pooler**
+host (IPv4, port 5432), or be omitted at runtime if migrations only run from CI. `DATABASE_URL` uses the
+transaction pooler on 6543 (fine). The task security group allows egress on both 5432 and 6543.
 
 Values in an ECS `secrets` entry or `--env-file` must be unquoted (`KEY=value`): `docker --env-file` keeps
 double quotes as part of the value.

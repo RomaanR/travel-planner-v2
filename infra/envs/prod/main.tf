@@ -1,5 +1,5 @@
-﻿// Production stack, composed from modules. S2 adds the network, ECS, ALB, CloudFront and the
-// rest; this first slice is DNS plus the certificates and SES identity requested in S0.
+// Production stack, composed from modules. S2 adds the network, ECS, ALB, CloudFront and the
+// rest; so far: DNS, the certificates and SES identity requested in S0, then the network and ECR.
 
 variable "domain" {
   type    = string
@@ -14,24 +14,34 @@ locals {
   // changes nothing. Vercel ALIAS records become A (apex) and CNAME (www, wildcard).
   // Apex 76.76.21.21 is Vercel's anycast address; verified to serve the same deployment.
   // Cutover (S4) UPSERTs the apex and www records to CloudFront.
+  caa_values = [
+    "0 issue ${local.q}amazon.com${local.q}",
+    "0 issue ${local.q}amazontrust.com${local.q}",
+    "0 issue ${local.q}awstrust.com${local.q}",
+    "0 issue ${local.q}amazonaws.com${local.q}",
+    "0 issue ${local.q}pki.goog${local.q}",
+    "0 issue ${local.q}sectigo.com${local.q}",
+    "0 issue ${local.q}letsencrypt.org${local.q}",
+  ]
+
+  // ACM checks CAA on the name it validates. Names with no CAA of their own are covered by the
+  // wildcard CNAME to Vercel, so the lookup follows it to Vercel's side, where Amazon is not
+  // authorized (CAA_ERROR). An explicit CAA set on these names ends the wildcard match for them
+  // and the lookup finds the policy above. Not www: it has a CNAME of its own, and a name
+  // with a CNAME cannot also hold CAA. Side effect: these names no longer resolve to Vercel
+  // through the wildcard (staging and preview have no other record; origin gets one with the ALB).
+  caa_hosts = {
+    for h in ["staging", "preview", "origin"] :
+    "caa_${h}" => { name = h, type = "CAA", ttl = 3600, records = local.caa_values }
+  }
+
   records = {
     apex_a = { name = "@", type = "A", ttl = 60, records = ["76.76.21.21"] }
     www    = { name = "www", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
     wild   = { name = "*", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
 
     google_verify = { name = "@", type = "TXT", ttl = 300, records = ["google-site-verification=TEyp0as9jWroCkGRKsdW6g0nDAKt7uX-Fe5lvTub3sg"] }
-    caa = {
-      name = "@", type = "CAA", ttl = 3600,
-      records = [
-        "0 issue ${local.q}amazon.com${local.q}",
-        "0 issue ${local.q}amazontrust.com${local.q}",
-        "0 issue ${local.q}awstrust.com${local.q}",
-        "0 issue ${local.q}amazonaws.com${local.q}",
-        "0 issue ${local.q}pki.goog${local.q}",
-        "0 issue ${local.q}sectigo.com${local.q}",
-        "0 issue ${local.q}letsencrypt.org${local.q}",
-      ]
-    }
+    caa           = { name = "@", type = "CAA", ttl = 3600, records = local.caa_values }
 
     // Clerk (removed when Cognito replaces it)
     clerk_dkim1 = { name = "clk._domainkey", type = "CNAME", ttl = 3600, records = ["dkim1.39c33kbol60d.clerk.services"] }
@@ -51,15 +61,17 @@ module "dns" {
   source  = "../../modules/dns"
   domain  = var.domain
   comment = "TravalBee public zone (Terraform)"
-  records = local.records
+  records = merge(local.records, local.caa_hosts)
 }
 
-// CloudFront certificate (us-east-1). Requested in S0 with the CLI, then imported.
+// CloudFront certificate (us-east-1).
 module "cert_cloudfront" {
-  source                    = "../../modules/acm-certificate"
-  providers                 = { aws = aws.us_east_1 }
-  domain_name               = var.domain
-  subject_alternative_names = ["www.${var.domain}", "preview.${var.domain}", "staging.${var.domain}"]
+  source      = "../../modules/acm-certificate"
+  providers   = { aws = aws.us_east_1 }
+  domain_name = var.domain
+  // TODO(S4): www joins this certificate through a replacement certificate when www becomes an
+  // alias to CloudFront. Until then www is a CNAME to Vercel, whose side refuses Amazon's CAA check.
+  subject_alternative_names = ["preview.${var.domain}", "staging.${var.domain}"]
   zone_id                   = module.dns.zone_id
 }
 
@@ -76,17 +88,20 @@ module "ses" {
   zone_id = module.dns.zone_id
 }
 
-// Adopt the resources created by hand in S0.
-import {
-  to = module.cert_cloudfront.aws_acm_certificate.this
-  id = "arn:aws:acm:us-east-1:058101181004:certificate/336d0dce-9db5-4f8f-90a3-77db6cd1ff26"
+module "network" {
+  source      = "../../modules/network"
+  name_prefix = local.project
+  cidr        = "10.20.0.0/16"
+  app_port    = 3000 // Dockerfile EXPOSE
 }
 
-import {
-  to = module.cert_origin.aws_acm_certificate.this
-  id = "arn:aws:acm:us-east-2:058101181004:certificate/9c7fcb52-f155-4097-92a2-5e8ac44471e8"
+module "ecr" {
+  source = "../../modules/ecr"
+  name   = local.project
 }
 
+// Adopt the resources created by hand in S0. The two ACM imports are gone: both imported
+// certificates ended FAILED (CAA_ERROR) and were replaced by Terraform-created ones.
 import {
   to = module.ses.aws_sesv2_email_identity.this
   id = "travalbee.com"
@@ -99,4 +114,24 @@ output "name_servers" {
 
 output "zone_id" {
   value = module.dns.zone_id
+}
+
+output "vpc_id" {
+  value = module.network.vpc_id
+}
+
+output "public_subnet_ids" {
+  value = module.network.public_subnet_ids
+}
+
+output "alb_sg_id" {
+  value = module.network.alb_sg_id
+}
+
+output "task_sg_id" {
+  value = module.network.task_sg_id
+}
+
+output "ecr_repository_url" {
+  value = module.ecr.repository_url
 }

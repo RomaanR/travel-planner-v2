@@ -2,8 +2,9 @@
 // The provider decides the region: CloudFront certificates must come from us-east-1,
 // ALB certificates from the ALB's region. Pass the right provider from the root.
 //
-// Deliberately no aws_acm_certificate_validation here: that resource blocks until the
-// zone is delegated. Add it in the stack that attaches the certificate.
+// The validation resource waits for ISSUED, so the zone must be delegated to Route 53
+// before the first apply. A certificate that ends FAILED cannot be revalidated: replace it
+// (terraform apply -replace=<address>); create_before_destroy keeps the old one until then.
 
 variable "domain_name" {
   type = string
@@ -47,6 +48,16 @@ resource "aws_route53_record" "validation" {
   allow_overwrite = true
 }
 
+resource "aws_acm_certificate_validation" "this" {
+  certificate_arn         = aws_acm_certificate.this.arn
+  validation_record_fqdns = [for r in aws_route53_record.validation : r.fqdn]
+
+  timeouts {
+    create = "20m"
+  }
+}
+
+// Only usable once the certificate is ISSUED.
 output "arn" {
-  value = aws_acm_certificate.this.arn
+  value = aws_acm_certificate_validation.this.certificate_arn
 }
