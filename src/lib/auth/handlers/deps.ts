@@ -9,7 +9,7 @@ import { markRevoked } from "@/lib/auth/revocation";
 import { authWarn } from "@/lib/auth/log";
 import { verifyIdToken } from "@/lib/auth/verify";
 import { prisma } from "@/lib/db";
-import { getClientIp, limitCodeVerify, limitEmailAction, limitSignInEmail, limitSignInIp, limitSignUpIp } from "@/lib/ratelimit";
+import { getClientIp, limitCodeVerify, limitEmailAction, limitResendEmail, limitResendIp, limitSignInEmail, limitSignInIp, limitSignUpIp } from "@/lib/ratelimit";
 import { ensureProfile } from "./profile";
 
 const clientIp = (headers: Headers): string | null =>
@@ -25,12 +25,12 @@ export const signUpDeps = () => ({
   limitSignUpIp, limitEmailAction, isDisposable: (email: string) => isDisposableEmail(email),
 });
 export const confirmDeps = () => ({ ...base(), cognito: createCognitoClient(), limitCodeVerify });
-export const resendCodeDeps = () => ({ ...base(), cognito: createCognitoClient(), fetch: fetchFn, clientIp, limitEmailAction });
-export const forgotPasswordDeps = resendCodeDeps;
+export const resendCodeDeps = () => ({ ...base(), cognito: createCognitoClient(), fetch: fetchFn, clientIp, limitResendIp, limitResendEmail });
+export const forgotPasswordDeps = () => ({ ...base(), cognito: createCognitoClient(), fetch: fetchFn, clientIp, limitEmailAction });
 export const resetPasswordDeps = confirmDeps;
 export const signInDeps = () => ({
   ...base(), cognito: createCognitoClient(), clientIp,
-  limitSignInIp, limitSignInEmail, limitEmailAction, verifyIdToken: verify, ensureProfile: profile,
+  limitSignInIp, limitSignInEmail, limitResendEmail, verifyIdToken: verify, ensureProfile: profile,
 });
 export const signOutDeps = () => ({
   ...base(), cognito: createCognitoClient(), verifyIdToken: verify,

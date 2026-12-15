@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { freeCreditsRemaining, tombstoneKeyForEmail, resetTombstoneWarning, FREE_MONTHLY_GENERATIONS } from "../src/lib/freeCredits.ts";
-import { deleteUserDataWith } from "../src/lib/accountDeletionCore.ts";
+import { deleteUserDataWith, DeletionRefusedError } from "../src/lib/accountDeletionCore.ts";
 import { tombstoneKey } from "../src/lib/auth/emailKey.ts";
 
 const PEPPER = "test-pepper";
@@ -66,8 +66,10 @@ test("missing pepper or email degrades gracefully: null key, one warning, no thr
   resetTombstoneWarning();
   const logs = [];
   const log = (name, fields) => logs.push({ name, fields });
-  assert.equal(await tombstoneKeyForEmail("ada@example.com", { env: {}, log }), null);
-  assert.equal(await tombstoneKeyForEmail("ada@example.com", { env: { EMAIL_HASH_PEPPER: "  " }, log }), null);
+  const errorLog = () => {};
+  assert.equal(await tombstoneKeyForEmail("ada@example.com", { env: {}, log, errorLog }), null);
+  assert.equal(await tombstoneKeyForEmail("ada@example.com", { env: { EMAIL_HASH_PEPPER: "  " }, log, errorLog }), null);
+  assert.equal(await tombstoneKeyForEmail("ada@example.com", { env: { EMAIL_HASH_PEPPER: "PLACEHOLDER-set-me" }, log, errorLog }), null, "the Terraform placeholder is not a pepper");
   assert.equal(logs.length, 1, "logged once");
   assert.equal(logs[0].name, "credits_tombstone_unavailable");
   assert.ok(!JSON.stringify(logs).includes("ada@example.com"), "no email in the log");
@@ -78,10 +80,26 @@ test("missing pepper or email degrades gracefully: null key, one warning, no thr
   assert.equal(await freeCreditsRemaining(fakeDb([row("u")]), "u", 0, null), FREE_MONTHLY_GENERATIONS - 1);
 });
 
+test("missing pepper in production is an ERROR-level auth_pepper_missing event; in development it is not", async () => {
+  resetTombstoneWarning();
+  const errors = [];
+  const errorLog = (name, fields) => errors.push({ name, fields });
+  const log = () => {};
+  await tombstoneKeyForEmail("ada@example.com", { env: { NODE_ENV: "production" }, log, errorLog });
+  assert.deepEqual(errors, [{ name: "auth_pepper_missing", fields: { cause: "credits" } }]);
+  errors.length = 0;
+  await tombstoneKeyForEmail("ada@example.com", { env: { NODE_ENV: "development" }, log, errorLog });
+  assert.deepEqual(errors, []);
+  await tombstoneKeyForEmail("ada@example.com", { env: { NODE_ENV: "production", EMAIL_HASH_PEPPER: "a-real-pepper" }, log, errorLog });
+  assert.deepEqual(errors, [], "nothing to report with a pepper");
+  resetTombstoneWarning();
+});
+
 // ── deleteUserData ─────────────────────────────────────────────────────────────
 
-function deletionHarness({ stripeKey = true, customer = "cus_1", subs = [], tombstone = "tomb:abc", failTx = 0 } = {}) {
+function deletionHarness({ stripeKey = true, customer = "cus_1", subs = [], tombstone = "tomb:abc", failTx = 0, strict = false } = {}) {
   const calls = [];
+  const logs = [];
   const state = { trips: ["t1", "t2"], profile: true, logs: [{ userId: "u1" }, { userId: "u1" }, { userId: "other" }] };
   let txFailures = failTx;
   const deps = {
@@ -99,8 +117,10 @@ function deletionHarness({ stripeKey = true, customer = "cus_1", subs = [], tomb
     stripe: { subscriptions: { list: async () => ({ data: subs }), cancel: async (id) => { calls.push(["cancel", id]); } } },
     blockingStatuses: ["active", "past_due"],
     tombstoneKey: async (email) => (email ? tombstone : null),
+    strict: () => strict,
+    log: (name, fields) => logs.push({ name, fields }),
   };
-  return { deps, calls, state };
+  return { deps, calls, state, logs };
 }
 
 test("deleteUserData: trips and profile go, cost logs are re-keyed to the tombstone", async () => {
@@ -116,6 +136,37 @@ test("deleteUserData: without an email (or pepper) the cost logs are detached as
   await deleteUserDataWith(h.deps, "u1", undefined);
   assert.deepEqual(h.calls, [["tx", "u1", null]]);
   assert.deepEqual(h.state.logs.map((l) => l.userId), [null, null, "other"]);
+});
+
+test("production + email + no pepper: deletion is REFUSED (retryable UNAVAILABLE), nothing is touched, error logged", async () => {
+  const h = deletionHarness({ strict: true, tombstone: null, subs: [{ id: "sub_a", status: "active" }] });
+  const err = await deleteUserDataWith(h.deps, "u1", "ada@example.com").catch((e) => e);
+  assert.ok(err instanceof DeletionRefusedError);
+  assert.equal(err.code, "UNAVAILABLE");
+  assert.deepEqual(h.calls, [], "no Stripe cancellation, no transaction");
+  assert.deepEqual(h.state.logs.map((l) => l.userId), ["u1", "u1", "other"], "cost logs untouched");
+  assert.deepEqual(h.state.trips, ["t1", "t2"]);
+  assert.deepEqual(h.logs, [{ name: "auth_pepper_missing", fields: { cause: "account_delete" } }]);
+  assert.ok(!JSON.stringify(h.logs).includes("ada@"));
+});
+
+test("no pepper but also no email, or not in production: deletion proceeds and detaches as before", async () => {
+  const noEmail = deletionHarness({ strict: true, tombstone: null });
+  await deleteUserDataWith(noEmail.deps, "u1", undefined);
+  assert.deepEqual(noEmail.calls, [["tx", "u1", null]]);
+  const blank = deletionHarness({ strict: true, tombstone: null });
+  await deleteUserDataWith(blank.deps, "u1", "   ");
+  assert.deepEqual(blank.calls, [["tx", "u1", null]]);
+  const dev = deletionHarness({ strict: false, tombstone: null });
+  await deleteUserDataWith(dev.deps, "u1", "ada@example.com");
+  assert.deepEqual(dev.calls, [["tx", "u1", null]]);
+  assert.deepEqual(dev.logs, []);
+});
+
+test("production with a pepper still deletes and re-keys", async () => {
+  const h = deletionHarness({ strict: true });
+  await deleteUserDataWith(h.deps, "u1", "ada@example.com");
+  assert.deepEqual(h.calls, [["tx", "u1", "tomb:abc"]]);
 });
 
 test("deleteUserData is idempotent: a repeat call is harmless and keeps the tombstone", async () => {

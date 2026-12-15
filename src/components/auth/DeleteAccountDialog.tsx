@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { Loader2, X } from "lucide-react";
-import { authFetch, deleteAccountMessage } from "./authFlow";
+import { authFetch, deleteAccountMessage, googleStartUrl, needsGoogleReauth, normalizeReturnTo, tabTrapTarget } from "./authFlow";
+
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 type Props = {
   /** "password" users must re-enter the password; Google users just confirm. */
@@ -21,6 +23,7 @@ export default function DeleteAccountDialog({ provider, onCancel, onDeleted }: P
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reauth, setReauth] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
@@ -53,14 +56,32 @@ export default function DeleteAccountDialog({ provider, onCancel, onDeleted }: P
     if (busy) return;
     setBusy(true);
     setError(null);
+    setReauth(false);
     const res = await authFetch("/api/account/delete", needsPassword ? { password } : {});
     setPassword(""); // never kept after use
     if (!res.ok) {
       setBusy(false);
       setError(deleteAccountMessage(res.code, provider));
+      setReauth(needsGoogleReauth(res.code, provider));
       return;
     }
     onDeleted();
+  }
+
+  function signInWithGoogleAgain() {
+    // Full-page navigation: Google asks for the password again, then the callback brings the user back here.
+    window.location.assign(googleStartUrl(normalizeReturnTo(window.location.pathname + window.location.search), { reauth: true }));
+  }
+
+  function trapTab(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Tab" || !panelRef.current) return;
+    const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>(FOCUSABLE));
+    const active = items.indexOf(document.activeElement as HTMLElement);
+    const target = tabTrapTarget(items.length, active, e.shiftKey);
+    if (target !== null) {
+      e.preventDefault();
+      items[target].focus();
+    }
   }
 
   if (!mounted) return null;
@@ -80,11 +101,13 @@ export default function DeleteAccountDialog({ provider, onCancel, onDeleted }: P
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
+        onKeyDown={trapTab}
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 8 }}
         transition={{ duration: 0.25, ease: "easeOut" }}
-        className="bg-paper border border-ink/10 w-full max-w-sm mx-4 my-4 p-6 sm:p-8"
+        className="bg-paper border border-ink/10 w-full max-w-sm mx-4 my-4 p-6 sm:p-8 focus:outline-none"
         style={{ backgroundColor: "#F5F0E8" }}
       >
         <div className="flex items-start justify-between mb-6">
@@ -130,6 +153,16 @@ export default function DeleteAccountDialog({ provider, onCancel, onDeleted }: P
             <p role="alert" className="font-sans text-sm text-burnt-orange border border-burnt-orange/30 px-4 py-3 mb-5">
               {error}
             </p>
+          )}
+
+          {reauth && (
+            <button
+              type="button"
+              onClick={signInWithGoogleAgain}
+              className="w-full micro-copy border border-ink px-4 py-3 mb-5 text-ink hover:bg-ink hover:text-paper transition-colors"
+            >
+              Sign in with Google again
+            </button>
           )}
 
           <div className="flex items-center gap-3">

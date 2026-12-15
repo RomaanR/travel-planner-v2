@@ -87,6 +87,8 @@ async function applyPremiumState(tx: Tx, userId: string, customerId: string): Pr
   if (profile.isPremium !== isPremium) {
     data.isPremium = isPremium;
     // Losing premium must not leave the user at 0 credits — they return to the free tier.
+    // A display snapshot only, so no tombstone key: a Stripe webhook has no email for this user. The free
+    // allowance is enforced at generation time (credits.ts), which does include the tombstone.
     if (!isPremium) data.availableCredits = await freeCreditsRemaining(tx, userId, profile.bonusCredits);
   }
   if (Object.keys(data).length > 0) {

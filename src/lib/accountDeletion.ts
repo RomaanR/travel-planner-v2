@@ -3,6 +3,8 @@ import { stripe } from "@/lib/stripe";
 import { BLOCKING_SUBSCRIPTION_STATUSES } from "@/lib/billing";
 import { tombstoneKeyForEmail } from "@/lib/freeCredits";
 import { deleteUserDataWith } from "@/lib/accountDeletionCore";
+import { isProduction } from "@/lib/auth/config";
+import { authError } from "@/lib/auth/log";
 
 /**
  * Removes a deleted user's personal data. Idempotent — safe to retry. `email` (from the ID token) is
@@ -25,6 +27,8 @@ export async function deleteUserData(userId: string, email?: string | null): Pro
       stripe,
       blockingStatuses: BLOCKING_SUBSCRIPTION_STATUSES,
       tombstoneKey: (e) => tombstoneKeyForEmail(e),
+      strict: () => isProduction(process.env),
+      log: authError,
     },
     userId,
     email,

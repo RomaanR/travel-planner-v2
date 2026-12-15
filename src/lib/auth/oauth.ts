@@ -9,7 +9,8 @@ import type { AuthTokens, FetchLike } from "./cognitoClient.ts";
 export type OAuthOptions = { config?: CognitoConfig; env?: AuthEnv; fetch?: FetchLike; timeoutMs?: number };
 
 export function buildAuthorizeUrl(
-  p: { redirectUri: string; state: string; codeChallenge: string },
+  /** reauth: force Google to ask for the password again (prompt=login, max_age=0), for sensitive actions such as deleting the account. */
+  p: { redirectUri: string; state: string; codeChallenge: string; reauth?: boolean },
   opts: Pick<OAuthOptions, "config" | "env"> = {},
 ): string {
   const cfg = opts.config ?? readCognitoConfig(opts.env);
@@ -23,6 +24,10 @@ export function buildAuthorizeUrl(
     code_challenge: p.codeChallenge,
     code_challenge_method: "S256",
   });
+  if (p.reauth) {
+    query.set("prompt", "login");
+    query.set("max_age", "0");
+  }
   return `https://${cfg.domain}/oauth2/authorize?${query.toString()}`;
 }
 

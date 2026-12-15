@@ -38,11 +38,16 @@ export function messageForCode(code: unknown): string {
   return isAuthErrorCode(code) ? MESSAGES[code] : MESSAGES.BAD_REQUEST;
 }
 
+/** True when the dialog should offer "Sign in with Google again" (a full-page reauth round trip). */
+export function needsGoogleReauth(code: unknown, provider: string | null | undefined): boolean {
+  return code === "REAUTH_REQUIRED" && provider === "google";
+}
+
 /** Copy for the delete-account confirm dialog (differs from sign-in for two codes). */
 export function deleteAccountMessage(code: unknown, provider: string | null | undefined): string {
   if (code === "REAUTH_REQUIRED") {
     return provider === "google"
-      ? "For your security, please sign out, sign in again with Google, then retry."
+      ? "For your security, please sign in with Google again to confirm this."
       : "For your security, please sign in again, then retry.";
   }
   if (code === "INVALID_CREDENTIALS") return "Incorrect password.";
@@ -117,8 +122,20 @@ export function normalizeReturnTo(value: string): string {
 
 export const GOOGLE_FAILED_MESSAGE = "Google sign-in did not complete. Please try again.";
 
-export function googleStartUrl(returnTo: string): string {
-  return `/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
+/** reauth: make Google ask for the password again (the server adds prompt=login and max_age=0). */
+export function googleStartUrl(returnTo: string, opts: { reauth?: boolean } = {}): string {
+  return `/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}${opts.reauth ? "&reauth=1" : ""}`;
+}
+
+/**
+ * Where Tab should move to keep focus inside a dialog, or null to let the browser do it.
+ * `activeIndex` is the focused item's index among the dialog's focusable items; -1 means the dialog panel itself.
+ */
+export function tabTrapTarget(count: number, activeIndex: number, shift: boolean): number | null {
+  if (count === 0) return null;
+  if (shift && activeIndex <= 0) return count - 1;
+  if (!shift && activeIndex === count - 1) return 0;
+  return null;
 }
 
 // ─── API helper ───────────────────────────────────────────────────────────────

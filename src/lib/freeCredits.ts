@@ -6,7 +6,8 @@
 // being detached, so deleting and re-registering the same address does not hand out fresh credits.
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { tombstoneKeyFromEnv } from "./auth/emailKey.ts";
-import { authWarn } from "./auth/log.ts";
+import { isProduction } from "./auth/config.ts";
+import { authError, authWarn } from "./auth/log.ts";
 import type { AuthLogger } from "./auth/log.ts";
 
 export const FREE_MONTHLY_GENERATIONS = 5;
@@ -38,7 +39,7 @@ let warned = false;
  */
 export async function tombstoneKeyForEmail(
   email: string | null | undefined,
-  opts: { env?: Record<string, string | undefined>; log?: AuthLogger } = {},
+  opts: { env?: Record<string, string | undefined>; log?: AuthLogger; errorLog?: AuthLogger } = {},
 ): Promise<string | null> {
   if (!email?.trim()) return null;
   try {
@@ -48,6 +49,8 @@ export async function tombstoneKeyForEmail(
       warned = true;
       (opts.log ?? authWarn)("credits_tombstone_unavailable", { cause: "EMAIL_HASH_PEPPER" });
     }
+    // In production this is a deployment mistake that silently weakens the free-credit rule: say so loudly (throttled).
+    if (isProduction(opts.env ?? process.env)) (opts.errorLog ?? authError)("auth_pepper_missing", { cause: "credits" });
     return null;
   }
 }

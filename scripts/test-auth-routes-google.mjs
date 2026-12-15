@@ -17,8 +17,9 @@ const startDeps = (over = {}) => ({ env: PROD_ENV, log: logger(), ...over });
 const cookieValue = (res, name) => setCookies(res).find((c) => c.startsWith(`${name}=`))?.split(";")[0].slice(name.length + 1);
 
 /** Runs /google/start and returns what the browser would hold: the authorize URL and the oauth cookie value. */
-async function start(returnTo, over = {}) {
-  const path = returnTo === undefined ? "/api/auth/google/start" : `/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
+async function start(returnTo, over = {}, extraQuery = "") {
+  const base = returnTo === undefined ? "/api/auth/google/start" : `/api/auth/google/start?returnTo=${encodeURIComponent(returnTo)}`;
+  const path = extraQuery ? base + (base.includes("?") ? "&" : "?") + extraQuery : base;
   // request.url carries the container's bind address (HOSTNAME=0.0.0.0); only the Host header is the public one.
   const res = await handleGoogleStart(new Request(`http://0.0.0.0:3000${path}`, { headers: { host: "travalbee.com" } }), startDeps(over));
   return { res, url: res.headers.get("location") ? new URL(res.headers.get("location"), "https://x.invalid") : null, cookie: cookieValue(res, OAUTH) };
@@ -44,6 +45,22 @@ test("start: 302 to the Cognito authorize URL (code flow, PKCE S256, Google only
   const header = setCookies(res)[0];
   assert.ok(/HttpOnly/.test(header) && /Secure/.test(header) && /SameSite=Lax/.test(header) && /Max-Age=600/.test(header));
   assert.match(res.headers.get("cache-control"), /no-store/);
+});
+
+test("start: reauth=1 adds prompt=login and max_age=0 and keeps the sanitised returnTo; no flag or other values do not", async () => {
+  const re = await start("/trips?x=1", {}, "reauth=1");
+  assert.equal(re.url.searchParams.get("prompt"), "login");
+  assert.equal(re.url.searchParams.get("max_age"), "0");
+  assert.equal(re.url.searchParams.get("identity_provider"), "Google");
+  const payload = parseOAuthPayload(re.cookie);
+  assert.equal(payload.returnTo, "/trips?x=1");
+  assert.equal(payload.state, re.url.searchParams.get("state"));
+  assert.equal(parseOAuthPayload((await start("//evil.example", {}, "reauth=1")).cookie).returnTo, "/", "returnTo is still sanitised");
+  for (const q of ["", "reauth=0", "reauth=true", "reauth=", "reauth=11"]) {
+    const plain = await start("/trips", {}, q);
+    assert.equal(plain.url.searchParams.get("prompt"), null, q);
+    assert.equal(plain.url.searchParams.get("max_age"), null, q);
+  }
 });
 
 test("start: every flow gets a fresh state and verifier", async () => {

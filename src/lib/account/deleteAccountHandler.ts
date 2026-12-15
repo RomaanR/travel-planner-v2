@@ -3,7 +3,7 @@
 //
 // Contract: { ok: true } | { ok: false, code, message } where code is one of
 //   INVALID_CREDENTIALS (401) wrong password        REAUTH_REQUIRED (401) no session, or a Google sign-in older than 5 minutes
-//   RATE_LIMITED (429)        CSRF (403/415)        BAD_REQUEST (400)     UNAVAILABLE (500/503) retry later
+//   RATE_LIMITED (429)        CSRF (403/415)        BAD_REQUEST (400)     UNAVAILABLE (503) retry later
 //
 // Steps, in this order so a failure can simply be retried (each is idempotent):
 //   1 deleteUserData (trips, profile, CostLog tombstone)  2 Cognito AdminDeleteUser
@@ -15,10 +15,11 @@ import { clearSessionCookies } from "../auth/cookies.ts";
 import type { AuthEnv } from "../auth/config.ts";
 import type { AuthLogger } from "../auth/log.ts";
 import type { SessionUser } from "../auth.ts";
+import { readBodyLimited } from "../readBody.ts";
 
 /** A Google sign-in must be this recent to delete the account. */
 export const REAUTH_MAX_AGE_S = 5 * 60;
-const MAX_BODY_CHARS = 4096;
+const MAX_BODY_BYTES = 4 * 1024;
 const MAX_PASSWORD_CHARS = 256;
 
 export type DeleteAccountCode = "INVALID_CREDENTIALS" | "REAUTH_REQUIRED" | "RATE_LIMITED" | "CSRF" | "UNAVAILABLE" | "BAD_REQUEST";
@@ -58,8 +59,8 @@ const errorCode = (err: unknown): string => {
 
 async function readPassword(request: Request): Promise<string | null> {
   try {
-    const text = await request.text();
-    if (text.length > MAX_BODY_CHARS) return null;
+    const text = await readBodyLimited(request, MAX_BODY_BYTES);
+    if (text === null) return null;
     const password = (JSON.parse(text) as { password?: unknown } | null)?.password;
     return typeof password === "string" && password.length > 0 && password.length <= MAX_PASSWORD_CHARS ? password : null;
   } catch {
@@ -111,7 +112,7 @@ export async function handleDeleteAccount(request: Request, deps: DeleteAccountD
     await deps.deleteUserData(user.userId, user.email);
   } catch (err) {
     deps.log("account_delete_data_failed", { cause: errorCode(err) });
-    return fail("UNAVAILABLE", 500);
+    return fail("UNAVAILABLE", 503);
   }
 
   try {
@@ -120,7 +121,7 @@ export async function handleDeleteAccount(request: Request, deps: DeleteAccountD
     // Already gone (a retry after a lost response): the goal is met.
     if (errorCode(err) !== "UserNotFoundException") {
       deps.log("account_delete_cognito_failed", { cause: errorCode(err) });
-      return fail("UNAVAILABLE", 500);
+      return fail("UNAVAILABLE", 503);
     }
   }
 

@@ -273,8 +273,10 @@ test("confirm: wrong or expired code is 400; an unknown or already-confirmed add
 
 // ─── resend-code and forgot-password: uniform ─────────────────────────────────
 
-const resendDeps = (over = {}) => ({ env: ENV, log: logger(), cognito: fakeCognito(), fetch: turnstileFetch(), clientIp: () => IP, limitEmailAction: limiter(), ...over });
-const forgotDeps = resendDeps;
+const forgotDeps = (over = {}) => ({ env: ENV, log: logger(), cognito: fakeCognito(), fetch: turnstileFetch(), clientIp: () => IP, limitEmailAction: limiter(), ...over });
+const resendDeps = (over = {}) => ({ env: ENV, log: logger(), cognito: fakeCognito(), fetch: turnstileFetch(), clientIp: () => IP, limitResendIp: limiter(), limitResendEmail: limiter(), ...over });
+// the limiter that carries the per-email budget of each handler
+const emailLimiterName = (handler) => (handler === handleResendCode ? "limitResendEmail" : "limitEmailAction");
 
 for (const [name, handler, method, deps] of [
   ["resend-code", handleResendCode, "resendConfirmationCode", resendDeps],
@@ -298,14 +300,15 @@ for (const [name, handler, method, deps] of [
     const d = deps();
     await run(handler, d, { email: " Ghost@EXAMPLE.com ", turnstileToken: "t" });
     assert.deepEqual(d.cognito.calls, [{ name: method, arg: { email: "ghost@example.com" } }]);
-    assert.deepEqual(d.limitEmailAction.keys, ["ghost@example.com"]);
+    const emailLimiter = emailLimiterName(handler);
+    assert.deepEqual(d[emailLimiter].keys, ["ghost@example.com"]);
 
-    const hit = deps({ limitEmailAction: limiter(HIT) });
+    const hit = deps({ [emailLimiter]: limiter(HIT) });
     const r = await run(handler, hit, { email: "a@b.co", turnstileToken: "t" });
     assert.equal(r.status, 429);
     assert.ok(r.headers.get("retry-after"));
     assert.equal(hit.cognito.calls.length, 0);
-    assert.equal((await run(handler, deps({ limitEmailAction: limiter(OUTAGE_CLOSED) }), { email: "a@b.co", turnstileToken: "t" })).status, 503);
+    assert.equal((await run(handler, deps({ [emailLimiter]: limiter(OUTAGE_CLOSED) }), { email: "a@b.co", turnstileToken: "t" })).status, 503);
 
     assert.equal((await run(handler, deps(), { email: "a@b.co", turnstileToken: "t" }, { headers: { origin: "https://evil.example" } })).status, 403);
     assert.equal((await run(handler, deps(), { email: "nope" })).status, 400);
@@ -333,6 +336,32 @@ test("forgot-password: Turnstile is enforced and fails closed in production when
   const badToken = resendDeps({ fetch: turnstileFetch({ success: false }) });
   assert.equal((await run(handleResendCode, badToken, { email: "a@b.co", turnstileToken: "t" })).status, 403);
   assert.equal(badToken.cognito.calls.length, 0);
+});
+
+test("resend-code: has its OWN budgets (per IP and per email) and never touches the sign-up / forgot-password email budget", async () => {
+  const d = resendDeps({ limitEmailAction: limiter() });
+  assert.equal((await run(handleResendCode, d, { email: " Ghost@EXAMPLE.com ", turnstileToken: "t" })).status, 200);
+  assert.deepEqual(d.limitResendEmail.keys, ["ghost@example.com"]);
+  assert.deepEqual(d.limitResendIp.keys, [IP]);
+  assert.deepEqual(d.limitEmailAction.keys, [], "the shared email-action limiter is not consulted");
+
+  const ipHit = resendDeps({ limitResendIp: limiter(HIT) });
+  const r = await run(handleResendCode, ipHit, { email: "a@b.co" });
+  assert.equal(r.status, 429);
+  assert.ok(r.headers.get("retry-after"));
+  assert.equal(ipHit.cognito.calls.length, 0);
+  assert.deepEqual(ipHit.limitResendEmail.keys, [], "an IP over its limit does not burn the email budget either");
+  assert.equal((await run(handleResendCode, resendDeps({ limitResendIp: limiter(OUTAGE_CLOSED) }), { email: "a@b.co" })).status, 503, "closed on an outage");
+
+  const noIp = resendDeps({ clientIp: () => null });
+  assert.equal((await run(handleResendCode, noIp, { email: "a@b.co" })).status, 400, "no shared unknown-IP bucket");
+  assert.equal(noIp.cognito.calls.length, 0);
+});
+
+test("forgot-password and sign-up keep the shared email-action budget; resend calls do not drain it", async () => {
+  const d = forgotDeps();
+  await run(handleForgotPassword, d, { email: "a@b.co", turnstileToken: "t" });
+  assert.deepEqual(d.limitEmailAction.keys, ["a@b.co"]);
 });
 
 // ─── reset-password ───────────────────────────────────────────────────────────

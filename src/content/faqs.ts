@@ -68,11 +68,11 @@ export const FAQS: FaqSection[] = [
     items: [
       {
         q: "Is there a free tier?",
-        a: "Yes. The free tier includes <strong>5 AI-generated itineraries per month</strong>, trips of up to 3 days, Basic PDF Export, and Standard Transit Modes. No credit card required. Sign up to save itineraries to your archive.",
+        a: "Yes. The free tier includes <strong>5 itineraries per month</strong>, trips of up to 3 days, Basic PDF Export, and Standard Transit Modes. No credit card required. Sign up to save itineraries to your archive.",
       },
       {
         q: "What does the paid plan include?",
-        a: "The <strong>Premium plan</strong> gives you 10 itinerary generations per month, trips of up to 14 days, Advanced Transit modes (Car &amp; Regional), and a Dedicated AI Concierge for personalised travel enquiries. Credits reset on your monthly billing date.",
+        a: "The <strong>Premium plan</strong> gives you 10 itinerary generations per month, trips of up to 14 days, Advanced Transit modes (Car &amp; Regional), and a Dedicated Concierge for personalised travel enquiries. Credits reset on your monthly billing date.",
       },
       {
         q: "Can I cancel my subscription?",

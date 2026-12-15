@@ -20,7 +20,7 @@ const REFRESH = "refresh-token-secret";
 async function signInDeps(over = {}) {
   return {
     env: PROD_ENV, log: logger(), clientIp: () => IP,
-    cognito: fakeCognito(), limitSignInIp: limiter(), limitSignInEmail: limiter(), limitEmailAction: limiter(),
+    cognito: fakeCognito(), limitSignInIp: limiter(), limitSignInEmail: limiter(), limitResendEmail: limiter(),
     verifyIdToken: realVerify(), ensureProfile: profileSpy(), ...over,
   };
 }
@@ -121,10 +121,17 @@ test("sign-in: USER_NOT_CONFIRMED is 401 with the code, silently resends a code,
   assert.equal(deps.ensureProfile.calls.length, 0);
 });
 
+test("sign-in: the silent resend uses the resend budget keyed by email", async () => {
+  const deps = await signInDeps({ cognito: cognitoWith("x", { signInWithPassword: cognitoError("USER_NOT_CONFIRMED") }), limitEmailAction: limiter(HIT) });
+  assert.equal((await signIn(deps)).status, 401);
+  assert.deepEqual(deps.limitResendEmail.keys, ["ada@example.com"]);
+  assert.deepEqual(deps.cognito.calls.map((c) => c.name), ["signInWithPassword", "resendConfirmationCode"], "a stray sign-up budget limiter is never consulted");
+});
+
 test("sign-in: the silent resend is rate limited and its failure is ignored", async () => {
-  const limited = await signInDeps({ cognito: cognitoWith("x", { signInWithPassword: cognitoError("USER_NOT_CONFIRMED") }), limitEmailAction: limiter(HIT) });
+  const limited = await signInDeps({ cognito: cognitoWith("x", { signInWithPassword: cognitoError("USER_NOT_CONFIRMED") }), limitResendEmail: limiter(HIT) });
   assert.equal((await signIn(limited)).status, 401);
-  assert.deepEqual(limited.cognito.calls.map((c) => c.name), ["signInWithPassword"], "no resend past the email-action limit");
+  assert.deepEqual(limited.cognito.calls.map((c) => c.name), ["signInWithPassword"], "no resend past the resend limit");
 
   const failing = await signInDeps({ cognito: cognitoWith("x", { signInWithPassword: cognitoError("USER_NOT_CONFIRMED"), resendConfirmationCode: new Error("boom ada@example.com") }) });
   const res = await signIn(failing);

@@ -257,3 +257,16 @@ test("the timeout also covers the response body: a stalled body is UNAVAILABLE, 
   const oauth = await exchangeCodeForTokens({ code: "c", codeVerifier: "v", redirectUri: "https://x/cb" }, { env: PROD_ENV, fetch: stalledBody, timeoutMs: 30 }).catch((e) => e);
   assert.ok(oauth instanceof CognitoError && oauth.code === "UNAVAILABLE");
 });
+
+test("authorize URL: reauth adds prompt=login and max_age=0, nothing else changes", () => {
+  const base = { redirectUri: "https://travalbee.com/api/auth/callback", state: "st4te", codeChallenge: "ch4llenge" };
+  const plain = new URL(buildAuthorizeUrl(base, { env: PROD_ENV }));
+  const reauth = new URL(buildAuthorizeUrl({ ...base, reauth: true }, { env: PROD_ENV }));
+  assert.equal(plain.searchParams.get("prompt"), null);
+  assert.equal(plain.searchParams.get("max_age"), null);
+  assert.equal(reauth.searchParams.get("prompt"), "login");
+  assert.equal(reauth.searchParams.get("max_age"), "0");
+  reauth.searchParams.delete("prompt");
+  reauth.searchParams.delete("max_age");
+  assert.equal(reauth.toString(), plain.toString());
+});

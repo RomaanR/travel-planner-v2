@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   CODE_RESEND_COOLDOWN_MS, NOTICES, authFetch, buildReturnTo, checkPassword, cooldownSeconds, deleteAccountMessage,
-  flowReducer, googleStartUrl, initialFlowState, isAuthErrorCode, isCodeComplete, isPlausibleEmail, messageForCode,
+  flowReducer, googleStartUrl, needsGoogleReauth, tabTrapTarget, initialFlowState, isAuthErrorCode, isCodeComplete, isPlausibleEmail, messageForCode,
   normalizeEmail, normalizeReturnTo, probeSession, probeSessionWithRetry,
 } from "../src/components/auth/authFlow.ts";
 
@@ -384,4 +384,34 @@ test("auth UI sources never touch web storage for secrets or log to the console"
     assert.doesNotMatch(src, /localStorage|sessionStorage|document\.cookie|console\./, f);
     assert.doesNotMatch(src, /["']Origin["']\s*:/i, `${f} must not set Origin by hand`);
   }
+});
+
+test("google start URL: reauth flag is added only when asked for", () => {
+  assert.equal(googleStartUrl("/trips", { reauth: true }), "/api/auth/google/start?returnTo=%2Ftrips&reauth=1");
+  assert.equal(googleStartUrl("/trips", { reauth: false }), googleStartUrl("/trips"));
+  const u = new URL(googleStartUrl("/x?y=z&reauth=0", { reauth: true }), "http://h.test");
+  assert.equal(u.searchParams.get("reauth"), "1");
+  assert.equal(u.searchParams.get("returnTo"), "/x?y=z&reauth=0");
+});
+
+test("delete-account: Google users who need to re-authenticate get the button, nobody else does", () => {
+  assert.equal(needsGoogleReauth("REAUTH_REQUIRED", "google"), true);
+  assert.equal(needsGoogleReauth("REAUTH_REQUIRED", "password"), false);
+  assert.equal(needsGoogleReauth("REAUTH_REQUIRED", null), false);
+  assert.equal(needsGoogleReauth("INVALID_CREDENTIALS", "google"), false);
+  assert.equal(needsGoogleReauth("UNAVAILABLE", "google"), false);
+  assert.doesNotMatch(deleteAccountMessage("REAUTH_REQUIRED", "google"), /sign out/i, "no longer asks the user to sign out first");
+  assert.doesNotMatch(deleteAccountMessage("REAUTH_REQUIRED", "google"), /\bAI\b/);
+});
+
+test("tab trap: wraps forwards from the last item and backwards from the first item or the panel", () => {
+  assert.equal(tabTrapTarget(0, -1, false), null);
+  assert.equal(tabTrapTarget(3, 2, false), 0, "Tab on the last item goes to the first");
+  assert.equal(tabTrapTarget(3, 0, true), 2, "Shift+Tab on the first item goes to the last");
+  assert.equal(tabTrapTarget(3, -1, true), 2, "Shift+Tab on the panel itself goes to the last");
+  assert.equal(tabTrapTarget(3, 1, false), null);
+  assert.equal(tabTrapTarget(3, 1, true), null);
+  assert.equal(tabTrapTarget(3, -1, false), null, "Tab from the panel lands on the first item naturally");
+  assert.equal(tabTrapTarget(1, 0, false), 0);
+  assert.equal(tabTrapTarget(1, 0, true), 0);
 });

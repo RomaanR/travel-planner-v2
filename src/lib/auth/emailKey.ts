@@ -1,5 +1,6 @@
 // Email normalisation and keyed hashes (Web Crypto, Edge-safe), plus the disposable-domain check.
 // Raw emails never go into Redis keys or the CostLog: only tombstoneKey() output does.
+import { usablePepper } from "./config.ts";
 import { hmacSha256 } from "./secretHash.ts";
 
 /**
@@ -23,15 +24,23 @@ function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Thrown when there is no usable EMAIL_HASH_PEPPER. Callers treat it as "cannot key this email". */
+export class PepperMissingError extends Error {
+  constructor() {
+    super("EMAIL_HASH_PEPPER is not set");
+    this.name = "PepperMissingError";
+  }
+}
+
 /** "tomb:" + hex(HMAC-SHA256(pepper, normalizedEmail)). Stable, not reversible without the pepper. */
 export async function tombstoneKey(email: string, pepper: string): Promise<string> {
-  if (!pepper) throw new Error("EMAIL_HASH_PEPPER is not set");
+  if (!pepper) throw new PepperMissingError();
   return "tomb:" + toHex(await hmacSha256(pepper, normalizeEmail(email)));
 }
 
 /** tombstoneKey with the pepper read from EMAIL_HASH_PEPPER at call time. */
 export async function tombstoneKeyFromEnv(email: string, env: Record<string, string | undefined> = process.env): Promise<string> {
-  return tombstoneKey(email, env.EMAIL_HASH_PEPPER?.trim() ?? "");
+  return tombstoneKey(email, usablePepper(env.EMAIL_HASH_PEPPER));
 }
 
 // ─── Disposable domains ───────────────────────────────────────────────────────

@@ -102,3 +102,21 @@ export function isAdminUserId(userId: string | null | undefined, env: AuthEnv = 
   const adminId = env.ADMIN_USER_ID?.trim();
   return !!adminId && userId === adminId;
 }
+
+/** The pepper to use, or "" when it is unset, blank or still the Terraform placeholder ("PLACEHOLDER-set-me"). */
+export function usablePepper(raw: string | undefined): string {
+  const pepper = raw?.trim() ?? "";
+  return pepper && !/^PLACEHOLDER/i.test(pepper) ? pepper : "";
+}
+
+/**
+ * Names (never values) of the auth settings that are missing in strict (production) mode. Empty in
+ * development and test, where a partly configured auth is normal.
+ */
+export function authConfigProblems(env: AuthEnv = process.env): string[] {
+  if (!isProduction(env)) return [];
+  const missing = ["COGNITO_REGION", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID", "COGNITO_CLIENT_SECRET", "COGNITO_DOMAIN", "AUTH_ALLOWED_HOSTS"]
+    .filter((name) => !env[name]?.trim());
+  if (!usablePepper(env.EMAIL_HASH_PEPPER)) missing.push("EMAIL_HASH_PEPPER");
+  return missing;
+}

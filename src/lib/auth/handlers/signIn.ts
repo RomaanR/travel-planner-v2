@@ -15,8 +15,8 @@ export type SignInDeps = BaseDeps & EstablishDeps & {
   clientIp: (headers: Headers) => string | null;
   limitSignInIp: Limiter;
   limitSignInEmail: Limiter;
-  /** Used only to bound the silent resend for an unconfirmed account. */
-  limitEmailAction: Limiter;
+  /** Used only to bound the silent resend for an unconfirmed account (the resend budget, not the sign-up one). */
+  limitResendEmail: Limiter;
 };
 
 // The policy is enforced at sign-up; here any non-empty value may be a legitimate older password.
@@ -51,7 +51,7 @@ export async function handleSignIn(request: Request, deps: SignInDeps): Promise<
 
 async function resendQuietly(deps: SignInDeps, email: string): Promise<void> {
   try {
-    if (!(await deps.limitEmailAction(email)).allowed) return;
+    if (!(await deps.limitResendEmail(email)).allowed) return;
     await deps.cognito.resendConfirmationCode({ email });
   } catch (err) {
     deps.log("auth_sign_in_resend_failed", errorCause(err));

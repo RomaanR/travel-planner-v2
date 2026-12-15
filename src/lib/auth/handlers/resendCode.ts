@@ -3,7 +3,9 @@
 // about the account is swallowed (and only its error code is logged). Only an outage of Cognito itself
 // is reported (503), because that does not depend on the address.
 // Turnstile tokens are single-use and the code step has no fresh widget, so a token is checked only
-// when one is sent; the per-email limiter (5 per hour) is the control here.
+// when one is sent; the limiters are the control here: per IP (10 per hour) and per email (5 per hour),
+// both with their OWN budgets, so unauthenticated resend calls cannot use up the email budget that
+// sign-up and forgot-password share.
 import { z } from "zod";
 import type { CognitoClient } from "../cognitoClient.ts";
 import { verifyTurnstile } from "../../turnstile.ts";
@@ -15,7 +17,10 @@ export type ResendCodeDeps = BaseDeps & {
   cognito: Pick<CognitoClient, "resendConfirmationCode">;
   fetch: TurnstileFetch;
   clientIp: (headers: Headers) => string | null;
-  limitEmailAction: Limiter;
+  /** Per client IP. Closed on a Redis outage. */
+  limitResendIp: Limiter;
+  /** Per email. Its own budget, separate from sign-up / forgot-password. Closed on a Redis outage. */
+  limitResendEmail: Limiter;
 };
 
 const Body = z.object({ email: emailField, turnstileToken: turnstileField });
@@ -30,7 +35,10 @@ export async function handleResendCode(request: Request, deps: ResendCodeDeps): 
     if (captcha) return captcha;
   }
 
-  const blocked = limitFailure(await deps.limitEmailAction(email), RETRY_AFTER_LONG_S);
+  // No shared "unknown" bucket: a resend with no client IP is refused, as for sign-up.
+  const ip = deps.clientIp(request.headers);
+  if (!ip) return authFailure("BAD_REQUEST");
+  const blocked = limitFailure(await deps.limitResendIp(ip), RETRY_AFTER_LONG_S) ?? limitFailure(await deps.limitResendEmail(email), RETRY_AFTER_LONG_S);
   if (blocked) return blocked;
 
   try {

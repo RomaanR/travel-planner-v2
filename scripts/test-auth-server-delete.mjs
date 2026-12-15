@@ -142,10 +142,10 @@ test("success: steps run in order, the response is {ok:true} and both session co
   assert.equal(res.headers.get("cache-control"), "no-store");
 });
 
-test("data deletion failure: 500 UNAVAILABLE, Cognito untouched, cookies kept", async () => {
+test("data deletion failure: 503 UNAVAILABLE, Cognito untouched, cookies kept", async () => {
   const h = harness({ deleteData: () => { throw new Error("db down"); } });
   const res = await handleDeleteAccount(request(), h.deps);
-  assert.equal(res.status, 500);
+  assert.equal(res.status, 503);
   assert.equal((await body(res)).code, "UNAVAILABLE");
   assert.ok(!h.names().includes("adminDelete"));
   assert.ok(!h.names().includes("revoke"));
@@ -156,7 +156,7 @@ test("Cognito failure after data deletion is retryable: not ok, cookies kept, th
   let fail = true;
   const h = harness({ adminDelete: () => { if (fail) throw Object.assign(new Error("boom"), { name: "InternalErrorException" }); } });
   const first = await handleDeleteAccount(request(), h.deps);
-  assert.equal(first.status, 500);
+  assert.equal(first.status, 503);
   const json = await body(first);
   assert.equal(json.ok, false);
   assert.equal(json.code, "UNAVAILABLE");
@@ -193,4 +193,31 @@ test("nothing sensitive reaches the log or the response", async () => {
   const res = await handleDeleteAccount(request(), h.deps);
   const text = JSON.stringify(h.logs) + JSON.stringify(await body(res));
   assert.ok(!text.includes("ada@example.com") && !text.includes("correct-horse"));
+});
+
+test("a refused deletion (production, no pepper) is 503 UNAVAILABLE and touches nothing else", async () => {
+  const refusal = Object.assign(new Error("Account deletion refused: no tombstone key"), { code: "UNAVAILABLE" });
+  const h = harness({ deleteData: () => { throw refusal; } });
+  const res = await handleDeleteAccount(request(), h.deps);
+  assert.equal(res.status, 503);
+  assert.equal((await body(res)).code, "UNAVAILABLE");
+  assert.ok(!h.names().includes("adminDelete") && !h.names().includes("revoke"));
+  assert.deepEqual(setCookies(res), []);
+});
+
+test("the body is read with the bounded reader: a valid password inside a body over 4 KB is refused before any sign-in", async () => {
+  const padded = { password: "correct-horse", pad: "x".repeat(5000) };
+  const h = harness();
+  const res = await handleDeleteAccount(request({ body: padded }), h.deps);
+  assert.equal(res.status, 400);
+  assert.equal((await body(res)).code, "BAD_REQUEST");
+  assert.ok(!h.names().includes("signIn"));
+  // a lying small Content-Length is not enough either: the stream itself is capped
+  const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(JSON.stringify(padded))); c.close(); } });
+  const h2 = harness();
+  const req = new Request("https://travalbee.com/api/account/delete", { method: "POST", headers: { origin: "https://travalbee.com", "content-type": "application/json", "content-length": "20" }, body: stream, duplex: "half" });
+  assert.equal((await handleDeleteAccount(req, h2.deps)).status, 400);
+  assert.ok(!h2.names().includes("signIn"));
+  // and a normal body still works
+  assert.equal((await handleDeleteAccount(request(), harness().deps)).status, 200);
 });

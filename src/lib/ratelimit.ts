@@ -1,7 +1,9 @@
 import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
-import { tombstoneKeyFromEnv } from "./auth/emailKey.ts";
+import { isProduction } from "./auth/config.ts";
+import { PepperMissingError, tombstoneKeyFromEnv } from "./auth/emailKey.ts";
+import { authError } from "./auth/log.ts";
 
 // Redis calls on the public photo, map and analytics routes (the limiters used through limitFailOpen(),
 // withinDailyBudget() and withTimeout()) give up after this long and let the request through, so a
@@ -284,13 +286,30 @@ export const signUpIpRatelimit = new Ratelimit({
   prefix:    "travalbee:auth:signup-ip",
 });
 
-// 5 sign-up / resend-code / forgot-password requests per email per hour. Fail closed.
+// 5 sign-up / forgot-password requests per email per hour. Fail closed. (Resend has its own, below.)
 export const emailActionRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(5, "1 h"),
   analytics: true,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:email-action",
+});
+
+// 5 resend-code requests per email per hour, and 10 per IP per hour. Their own budgets: unauthenticated
+// resend calls must not drain the per-email budget that sign-up and forgot-password share. Fail closed.
+export const resendEmailRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(5, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:resend-email",
+});
+export const resendIpRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(10, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:resend-ip",
 });
 
 // 30 sign-in attempts per IP per 15 minutes. Fail open.
@@ -351,8 +370,10 @@ async function limitWithKey(limiter: LimiterLike, makeKey: () => Promise<string>
   let key: string;
   try {
     key = await makeKey();
-  } catch {
+  } catch (err) {
     warnLimiterUnavailable("key");
+    // Every sign-up and forgot-password attempt lands here when the pepper is missing: make it loud (throttled).
+    if (err instanceof PepperMissingError && isProduction(process.env)) authError("auth_pepper_missing", { cause: "limiter" });
     return { allowed: mode === "open", unavailable: true };
   }
   return checkLimit(limiter, key, mode);
@@ -362,6 +383,10 @@ export const limitSignUpIp = (ip: string, limiter: LimiterLike = signUpIpRatelim
   limitWithKey(limiter, () => ipLimitKey(ip), "closed");
 export const limitEmailAction = (email: string, limiter: LimiterLike = emailActionRatelimit) =>
   limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
+export const limitResendEmail = (email: string, limiter: LimiterLike = resendEmailRatelimit) =>
+  limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
+export const limitResendIp = (ip: string, limiter: LimiterLike = resendIpRatelimit) =>
+  limitWithKey(limiter, () => ipLimitKey(ip), "closed");
 export const limitCodeVerify = (email: string, limiter: LimiterLike = codeVerifyRatelimit) =>
   limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
 export const limitSignInIp = (ip: string, limiter: LimiterLike = signInIpRatelimit) =>

@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { normalizeEmail, tombstoneKey, tombstoneKeyFromEnv, isDisposableEmail, resetDisposableCache } from "../src/lib/auth/emailKey.ts";
+import { normalizeEmail, tombstoneKey, tombstoneKeyFromEnv, isDisposableEmail, resetDisposableCache, PepperMissingError } from "../src/lib/auth/emailKey.ts";
 
 process.env.UPSTASH_REDIS_REST_URL = "https://example.invalid";
 process.env.UPSTASH_REDIS_REST_TOKEN = "unused";
@@ -93,12 +93,46 @@ test("fail modes per limiter: sign-up IP, email actions and code verify close; s
 test("a missing EMAIL_HASH_PEPPER follows the same fail mode (closed for codes, open for sign-in), never a throw", async () => {
   const saved = process.env.EMAIL_HASH_PEPPER;
   delete process.env.EMAIL_HASH_PEPPER;
+  const lines = [];
+  const originalLog = console.log;
+  console.log = (line) => lines.push(String(line));
   try {
     const f = fake(ok);
     assert.deepEqual(await rl.limitEmailAction("a@b.co", f), { allowed: false, unavailable: true });
     assert.deepEqual(await rl.limitSignInEmail("a@b.co", f), { allowed: true, unavailable: true });
     assert.equal(f.keys.length, 0, "limiter never called without a key");
-  } finally { process.env.EMAIL_HASH_PEPPER = saved; }
+  } finally { console.log = originalLog; process.env.EMAIL_HASH_PEPPER = saved; }
+  // production (NODE_ENV unset here counts as strict): loud, error level, no email in it
+  const event = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((l) => l?.msg === "auth_pepper_missing");
+  assert.ok(event, "auth_pepper_missing is logged at the first attempt");
+  assert.equal(event.level, "error");
+  assert.ok(!lines.join("\n").includes("a@b.co"));
+});
+
+test("a placeholder or blank pepper is no pepper", async () => {
+  for (const raw of [undefined, "", "   ", "PLACEHOLDER-set-me", "placeholder-x"]) {
+    await assert.rejects(tombstoneKeyFromEnv("a@b.co", { EMAIL_HASH_PEPPER: raw }), PepperMissingError, String(raw));
+  }
+  assert.match(await tombstoneKeyFromEnv("a@b.co", { EMAIL_HASH_PEPPER: "a-real-pepper" }), /^tomb:/);
+});
+
+test("resend limiters: their own objects and Redis prefixes, closed on an outage, IPv6 reduced to /64, email as hash", async () => {
+  process.env.EMAIL_HASH_PEPPER = "test-pepper";
+  assert.notEqual(rl.resendEmailRatelimit, rl.emailActionRatelimit);
+  assert.notEqual(rl.resendIpRatelimit, rl.signUpIpRatelimit);
+  assert.equal(typeof rl.resendEmailRatelimit.limit, "function");
+  const down = new Error("redis down");
+  assert.equal((await rl.limitResendEmail("a@b.co", fake(down))).allowed, false);
+  assert.equal((await rl.limitResendIp("203.0.113.9", fake(down))).allowed, false);
+  assert.deepEqual(await rl.limitResendEmail("a@b.co", fake(blocked)), { allowed: false, unavailable: false });
+  const e = fake(ok), i = fake(ok);
+  await rl.limitResendEmail("Ada.L+x@Gmail.com", e);
+  await rl.limitResendIp("2001:db8:1:2:aaaa:bbbb:cccc:dddd", i);
+  assert.equal(e.keys[0], await tombstoneKey("adal@gmail.com", "test-pepper"));
+  assert.equal(i.keys[0], "2001:0db8:0001:0002::/64");
+  // the Redis prefixes (what actually separates the budgets) are distinct
+  const prefixes = ["signUpIpRatelimit", "emailActionRatelimit", "resendEmailRatelimit", "resendIpRatelimit"].map((n) => rl[n].prefix);
+  assert.equal(new Set(prefixes).size, 4);
 });
 
 test("limiter keys: IPv6 reduced to its /64 (and not reduced twice), emails only as the tombstone hash", async () => {
