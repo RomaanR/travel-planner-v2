@@ -73,24 +73,26 @@ test("getClientIp: IPv4-mapped IPv6 collapses to the IPv4 key", () => {
   assert.equal(ip, "203.0.113.9");
 });
 
-// ── middleware matcher: which routes bypass Clerk ───────────────────────────────────────────
-test("middleware matcher: Clerk-free routes are excluded, everything that may use Clerk is included", () => {
+// ── middleware matcher: which routes bypass the session middleware ───────────────────────────────────────────
+test("middleware matcher: session-free routes are excluded, everything that may use a session is included", () => {
   const require = createRequire(import.meta.url);
   const { pathToRegexp } = require("next/dist/compiled/path-to-regexp");
   const src = readFileSync(new URL("../src/middleware.ts", import.meta.url), "utf8");
   const block = src.slice(src.indexOf("matcher: ["), src.indexOf("],", src.indexOf("matcher: [")));
   const sources = [...block.matchAll(/^\s*'(.*)',?\s*$/gm)].map((m) => m[1].replace(/\\\\/g, "\\"));
-  assert.equal(sources.length, 2);
+  assert.equal(sources.length, 1);
   const res = sources.map((s) => pathToRegexp(s));
   const hit = (p) => res.some((r) => r.test(p));
   const excluded = ["/api/health", "/api/ready", "/api/events", "/api/support", "/api/photo", "/api/staticmap", "/api/stripe/webhook",
-    "/api/webhooks/clerk", "/api/webhooks/anything", "/api/cron/cleanup", "/api/cron/news", "/_next/static/x.js", "/favicon.ico"];
-  const included = ["/", "/trips", "/trips/abc", "/dashboard", "/curate", "/news", "/news/x", "/pricing", "/shared/abc", "/admin/metrics",
+    "/api/webhooks/clerk", "/api/webhooks/anything", "/api/cron/cleanup", "/api/cron/news", "/_next/static/x.js", "/favicon.ico",
+    // never a Set-Cookie on the CloudFront-cached /news pages; the auth routes manage their own cookies
+    "/news", "/news/x", "/api/auth", "/api/auth/sign-up", "/api/auth/google/start", "/sitemap.xml", "/robots.txt", "/sw.js"];
+  const included = ["/", "/trips", "/trips/abc", "/dashboard", "/curate", "/pricing", "/shared/abc", "/admin/metrics",
     "/api/itinerary-stream", "/api/trips", "/api/trips/abc", "/api/generations/abc", "/api/stripe/checkout", "/api/stripe/portal", "/api/user/profile",
     // lookalikes must not slip through the exclusion
-    "/api/events/x", "/api/health/x", "/api/photos", "/api/support2", "/api/stripe/webhook/x", "/api/webhooks/a/b", "/api/cron/a/b", "/api/cron"];
-  for (const p of excluded) assert.equal(hit(p), false, `${p} should bypass Clerk middleware`);
-  for (const p of included) assert.equal(hit(p), true, `${p} should run Clerk middleware`);
+    "/api/auth/session", "/api/auth/sign-out", "/api/events/x", "/api/health/x", "/api/photos", "/api/support2", "/api/stripe/webhook/x", "/api/webhooks/a/b", "/api/cron/a/b", "/api/cron"];
+  for (const p of excluded) assert.equal(hit(p), false, `${p} should bypass the session middleware`);
+  for (const p of included) assert.equal(hit(p), true, `${p} should run the session middleware`);
 });
 
 // ── console patch: every emitted line is a single line (production, subprocess) ─────────────
