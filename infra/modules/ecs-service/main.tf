@@ -111,6 +111,12 @@ variable "ses_identity_arn" {
   type        = string
 }
 
+variable "cognito_user_pool_arn" {
+  description = "Cognito user pool the task may administer (delete users, sign them out everywhere). null: no Cognito permissions."
+  type        = string
+  default     = null
+}
+
 variable "bedrock_model_id" {
   description = "Inference profile id the app calls."
   type        = string
@@ -253,6 +259,17 @@ data "aws_iam_policy_document" "task" {
     sid       = "SendSupportEmail"
     actions   = ["ses:SendEmail"]
     resources = [var.ses_identity_arn]
+  }
+
+  // Account deletion and "sign out everywhere". SignUp, InitiateAuth, ConfirmSignUp, ForgotPassword and RevokeToken
+  // are unauthenticated calls (they carry SECRET_HASH) and need no IAM.
+  dynamic "statement" {
+    for_each = var.cognito_user_pool_arn == null ? [] : [var.cognito_user_pool_arn]
+    content {
+      sid       = "CognitoAdminOwnPool"
+      actions   = ["cognito-idp:AdminDeleteUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminGetUser"]
+      resources = [statement.value]
+    }
   }
 
   // ECS Exec (deployment gate, debugging). These actions do not support resource scoping.
