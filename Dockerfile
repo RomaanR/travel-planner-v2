@@ -2,7 +2,7 @@
 #   docker buildx build --platform linux/arm64 -t travalbee:local \
 #     --build-arg NEXT_PUBLIC_APP_URL=https://travalbee.com \
 #     --build-arg NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=... \
-#     --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=... .
+#     --build-arg NEXT_PUBLIC_TURNSTILE_SITE_KEY=... .
 # Secrets never enter the image: runtime configuration comes from the ECS task definition.
 
 # The tag is deliberate for now; pinning the base image by digest is a later hardening step.
@@ -21,10 +21,11 @@ FROM deps AS build
 # NEXT_PUBLIC_* values are inlined into the bundles at build time.
 ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
-ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-# Without the Clerk key `next build` fails at /pricing (SignInButton outside ClerkProvider), so stop early.
-RUN test -n "$(printf '%s' "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY" | tr -d '[:space:]')" \
-    || { echo "ERROR: build argument NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is required" >&2; exit 1; }
+# Cloudflare Turnstile site key (public). Without it the sign-up form cannot render the captcha, and the server
+# (which fails closed in production) rejects sign-up, so stop early.
+ARG NEXT_PUBLIC_TURNSTILE_SITE_KEY
+RUN test -n "$(printf '%s' "$NEXT_PUBLIC_TURNSTILE_SITE_KEY" | tr -d '[:space:]')" \
+    || { echo "ERROR: build argument NEXT_PUBLIC_TURNSTILE_SITE_KEY is required" >&2; exit 1; }
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY . .
 RUN npx prisma generate && npm run build

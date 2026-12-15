@@ -6,7 +6,7 @@ name: Deploy
 #
 # Required repository VARIABLES (public values, Settings > Secrets and variables > Actions > Variables):
 #   NEXT_PUBLIC_APP_URL                  e.g. https://staging.travalbee.com (travalbee.com at cutover)
-#   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY    pk_test_... for staging, pk_live_... at cutover
+#   NEXT_PUBLIC_TURNSTILE_SITE_KEY       Cloudflare Turnstile site key (public)
 #   NEXT_PUBLIC_GOOGLE_MAPS_API_KEY      referrer-restricted browser key
 
 on:
@@ -48,10 +48,10 @@ jobs:
       - name: Check build variables
         env:
           APP_URL: ${{ vars.NEXT_PUBLIC_APP_URL }}
-          CLERK_KEY: ${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+          TURNSTILE_KEY: ${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
           MAPS_KEY: ${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
         run: |
-          for v in APP_URL CLERK_KEY MAPS_KEY; do
+          for v in APP_URL TURNSTILE_KEY MAPS_KEY; do
             if [ -z "${!v}" ]; then echo "::error::Repository variable for $v is not set"; exit 1; fi
           done
 
@@ -76,7 +76,7 @@ jobs:
           build-args: |
             NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
             NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
-            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ vars.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY=${{ vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
