@@ -10,11 +10,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test scripts/test-logic.mjs scripts/test-client-ip-edge.mjs scripts/test-stream-protocol.mjs scripts/test-bedrock-errors.mjs scripts/test-sigterm-drain.mjs scripts/test-qa2.mjs scripts/test-qa3.mjs scripts/test-qa4.mjs scripts/test-photo.mjs scripts/test-server-preload.mjs",
+    "test": "node --test scripts/test-logic.mjs scripts/test-client-ip-edge.mjs scripts/test-stream-protocol.mjs scripts/test-bedrock-errors.mjs scripts/test-llm-provider.mjs scripts/test-sigterm-drain.mjs scripts/test-qa2.mjs scripts/test-qa3.mjs scripts/test-qa4.mjs scripts/test-photo.mjs scripts/test-server-preload.mjs",
     "postinstall": "prisma generate"
   },
   "dependencies": {
     "@anthropic-ai/bedrock-sdk": "^1.3.0",
+    "@anthropic-ai/sdk": "^1.20.0",
     "@aws-sdk/client-sesv2": "^3.1189.0",
     "@clerk/nextjs": "^6.39.8",
     "@floating-ui/react": "^0.27.19",

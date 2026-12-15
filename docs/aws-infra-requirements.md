@@ -156,7 +156,10 @@ reach the app even when they are not part of the cache key.
 (per IP over 5 minutes: `/api/events` 300, `/api/itinerary-stream` 20, `/api/support` 10, all paths 2,000; the
 numbers are module variables), AWS Known Bad Inputs, AWS Common with `SizeRestrictions_BODY` overridden to Count
 (it blocks bodies over 8 KB, while the save action legitimately posts up to 1 MiB and CloudFront WAF sees only
-the first 16 KB). Metrics and sampled requests are on for every rule; there is no WAF logging yet. The body
+the first 16 KB), and `SizeRestrictions_QUERYSTRING` also overridden to Count (it blocks query strings over
+2 KB, but Clerk's sign-in redirect appends a `__clerk_handshake` JWT longer than that; the SQLi/XSS and bad-input
+rules still apply and Node's header size limit still caps the length). Metrics and sampled requests are on for
+every rule; there is no WAF logging yet. The body
 `SizeConstraint` and `Content-Length` digit rules described below are **not** built: they are an extra layer over the in-app
 guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 bytes (7 digits).
 
@@ -255,7 +258,19 @@ Build arguments (inlined into the browser bundle; the image build fails without 
 
 Task definition, secrets: `CLERK_SECRET_KEY`, `CLERK_WEBHOOK_SECRET`, `ADMIN_USER_ID`, `DATABASE_URL`, `DIRECT_URL`,
 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `MAPS_SERVER_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
-`STRIPE_PRICE_ID`, `ITINERARY_SIGNING_SECRET`, `CRON_SECRET`, `TRAVELPAYOUTS_MARKER`.
+`STRIPE_PRICE_ID`, `ITINERARY_SIGNING_SECRET`, `CRON_SECRET`, `TRAVELPAYOUTS_MARKER`, `ANTHROPIC_API_KEY` (only read
+while `LLM_PROVIDER=anthropic`, see below).
+
+**LLM provider switch (temporary).** `LLM_PROVIDER` selects how the app calls Claude: `bedrock` (the default in code
+and in the Terraform module) or `anthropic` (the direct Anthropic API with `ANTHROPIC_API_KEY`; model id from
+`ANTHROPIC_MODEL_ID`, default `claude-sonnet-4-6`). It was added because Bedrock is blocked by a billing problem on the
+AWS payer account (`INVALID_PAYMENT_INSTRUMENT`), and `envs/prod/main.tf` sets `llm_provider = "anthropic"` for now.
+To use it, put the key in `/travalbee/prod/ANTHROPIC_API_KEY` (`scripts/set-aws-secrets.ps1 -Apply`) before the task
+starts: a missing key fails each generation with a clear error in the logs (and the user is refunded), not the boot.
+To go back to Bedrock once billing is fixed, set `llm_provider = "bedrock"` (or delete the line) in
+`infra/envs/prod/main.tf`, `terraform apply`, and deploy; no code change. The Bedrock IAM policy and
+`BEDROCK_MODEL_ID` stay in place for that reason. With the direct API, prompts and itinerary requests go to
+Anthropic instead of AWS, and `CostLog.model` records `claude-sonnet-4-6` instead of the `us.` profile id.
 
 **Where the secrets live (Terraform `secrets` module).** Each secret above is an SSM Parameter Store SecureString
 at `/travalbee/prod/<NAME>` (for example `/travalbee/prod/DATABASE_URL`); the task definition references them with
@@ -277,7 +292,7 @@ to the new header, then dropping the old one. The execution role gets `ssm:GetPa
 `main` only). It can push to the `travalbee` ECR repository and register task definitions / update the `travalbee*`
 ECS service, and pass `travalbee-*` roles to ECS tasks. It has no Terraform or infrastructure permissions.
 
-Task definition, plain: `AWS_REGION` (us-east-2), `BEDROCK_MODEL_ID` (optional), `EMAIL_FROM`, `SUPPORT_EMAIL_TO`,
+Task definition, plain: `AWS_REGION` (us-east-2), `LLM_PROVIDER`, `BEDROCK_MODEL_ID` (optional), `EMAIL_FROM`, `SUPPORT_EMAIL_TO`,
 `NEXT_PUBLIC_APP_URL` (also needed at runtime), optional `DAILY_CAP_*`, `NEWS_DISABLED_SOURCES`.
 Already set by the image: `NODE_ENV`, `PORT`, `HOSTNAME`, `KEEP_ALIVE_TIMEOUT`, `NEXT_MANUAL_SIG_HANDLE`.
 Optional: `SHUTDOWN_GRACE_MS` (default 10000, see ECS), `BODY_GUARD_LIMIT` (bytes per request on paths that are not
