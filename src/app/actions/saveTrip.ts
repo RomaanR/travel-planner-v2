@@ -1,6 +1,6 @@
 "use server";
 
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { readSaveToken } from "@/lib/saveToken";
@@ -25,7 +25,7 @@ const toSaved = (t: SavedTrip): SavedTrip => ({
  * existing trip instead of creating a duplicate.
  */
 export async function saveTripToDb(saveToken: string): Promise<SavedTrip> {
-  const { userId } = await auth();
+  const { userId } = await auth({ checkRevoked: true });
   if (!userId) throw new Error("Unauthorized: must be signed in to save a trip.");
 
   const payload = readSaveToken(saveToken);

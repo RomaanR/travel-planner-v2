@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic"; // admin route
 
 import { notFound } from "next/navigation";
-import { auth } from "@clerk/nextjs/server";
+import { auth, isAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -54,8 +54,7 @@ function costColour(total: number): string {
 export default async function AdminMetricsPage() {
   // ── Auth guard ──────────────────────────────────────────────────────────────
   const { userId } = await auth();
-  const adminId    = process.env.ADMIN_USER_ID?.trim();
-  if (!adminId || userId !== adminId) notFound();
+  if (!isAdmin(userId)) notFound();
 
   // ── Data ────────────────────────────────────────────────────────────────────
   const [agg, logs, revenueAgg, recentPayments, userAgg, zeroCredits, totalUsers] = await Promise.all([

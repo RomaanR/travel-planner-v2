@@ -24,7 +24,19 @@ async function cleanup(): Promise<void> {
       where: { processedAt: { lt: thirtyDaysAgo } },
     });
 
-    logEvent("cron_cleanup_complete", { placeCacheDeleted: result.count, stripeEventsPruned: events.count });
+    // Deleted accounts leave their cost logs under a hashed-email tombstone ("tomb:...") for the
+    // 30-day free-credit window (src/lib/freeCredits.ts). Past 31 days they are made anonymous.
+    const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
+    const tombstones = await prisma.costLog.updateMany({
+      where: { userId: { startsWith: "tomb:" }, createdAt: { lt: thirtyOneDaysAgo } },
+      data:  { userId: null },
+    });
+
+    logEvent("cron_cleanup_complete", {
+      placeCacheDeleted:  result.count,
+      stripeEventsPruned: events.count,
+      tombstonesCleared:  tombstones.count,
+    });
   } finally {
     running = false;
   }

@@ -1,0 +1,50 @@
+// Account-data deletion with injected dependencies (no "@/" imports) so scripts/ tests can drive it.
+// accountDeletion.ts wires the real Prisma client and Stripe.
+//
+// - Cancels any live Stripe subscription, so a deleted account is never billed again. Dormant while
+//   Stripe is not configured (no STRIPE_SECRET_KEY): nothing is called then.
+// - Deletes saved trips and the user profile.
+// - Re-keys cost logs to the email tombstone (anonymous for unit-economics reporting, but still counted
+//   by the free-credit rule); without an email or pepper they are detached (userId = null).
+// - Keeps Subscription / Invoice / Dispute rows: financial records we must retain.
+//   They hold only the opaque user id, which no longer resolves to a person.
+//
+// Idempotent: every step is a delete or an update by userId, so a retry after a partial failure (or a
+// repeat call) finds nothing left to do.
+
+export type DeletionDeps = {
+  prisma: {
+    userProfile: { findUnique(args: { where: { id: string }; select: { stripeCustomerId: true } }): Promise<{ stripeCustomerId: string | null } | null> };
+    /** The deletes and the tombstone update run as one transaction, in this order. */
+    deleteInTransaction(userId: string, costLogOwner: string | null): Promise<void>;
+  };
+  stripeConfigured(): boolean;
+  stripe: {
+    subscriptions: {
+      list(args: { customer: string; status: "all"; limit: number }): Promise<{ data: { id: string; status: string }[] }>;
+      cancel(id: string): Promise<unknown>;
+    };
+  };
+  blockingStatuses: readonly string[];
+  /** Tombstone key for the email, or null when it cannot be computed (no email or no pepper). */
+  tombstoneKey(email: string | null | undefined): Promise<string | null>;
+};
+
+export async function deleteUserDataWith(deps: DeletionDeps, userId: string, email?: string | null): Promise<void> {
+  // Computed first: the email is not stored anywhere else once the account is gone.
+  const costLogOwner = await deps.tombstoneKey(email);
+
+  if (deps.stripeConfigured()) {
+    const profile = await deps.prisma.userProfile.findUnique({ where: { id: userId }, select: { stripeCustomerId: true } });
+    if (profile?.stripeCustomerId) {
+      const subs = await deps.stripe.subscriptions.list({ customer: profile.stripeCustomerId, status: "all", limit: 20 });
+      for (const sub of subs.data) {
+        if (deps.blockingStatuses.includes(sub.status)) {
+          await deps.stripe.subscriptions.cancel(sub.id);
+        }
+      }
+    }
+  }
+
+  await deps.prisma.deleteInTransaction(userId, costLogOwner);
+}

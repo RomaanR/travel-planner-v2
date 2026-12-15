@@ -58,7 +58,10 @@ globalThis.__qa = {
         dismiss: (id) => toasts.push(["dismiss", id]),
       }),
     },
-    "@clerk/nextjs/server": { auth: async () => ({ userId: server.userId }) },
+    "@/lib/auth": {
+      auth: async () => ({ userId: server.userId }),
+      getCurrentUser: async () => (server.userId ? { userId: server.userId, email: "guest@example.test" } : null),
+    },
     "@/lib/db": {
       prisma: {
         placeCache: { findMany: async () => [], findFirst: async () => null, upsert: async () => ({}) },
