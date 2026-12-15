@@ -70,7 +70,9 @@ async function claimsFromCookies(getCookie: CookieGetter, opts: FacadeOptions): 
   const claims = token ? await verifyIdToken(token, opts) : null;
   if (claims && opts.checkRevoked) {
     const revocation = opts.revocation ?? { isRevoked };
-    if (await revocation.isRevoked(claims.sub, claims.iat)) return null;
+    // auth_time (original sign-in) rather than iat: a refreshed ID token gets a new iat, so iat alone would
+    // let a post-revocation refresh bring the session back. A fresh sign-in has a new auth_time and passes.
+    if (await revocation.isRevoked(claims.sub, claims.auth_time ?? claims.iat)) return null;
   }
   return claims;
 }

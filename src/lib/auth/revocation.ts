@@ -65,7 +65,8 @@ export function createRevocation(opts: RevocationOptions = {}) {
         if (value === null || value === undefined) return false;
         const revokedAt = Number(value);
         // An unreadable marker still means someone asked for revocation: treat it as revoked.
-        return iat === undefined || Number.isNaN(revokedAt) ? true : revokedAt >= iat;
+        const unreadable = String(value).trim() === "" || !Number.isFinite(revokedAt) || revokedAt <= 0;
+        return iat === undefined || unreadable ? true : revokedAt >= iat;
       } catch (err) {
         warnOnce(err instanceof Error ? err.name : "error");
         return false;
