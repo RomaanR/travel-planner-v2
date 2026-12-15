@@ -183,6 +183,11 @@ module "ecs_service" {
   secrets_read_policy_json = module.secrets.read_policy_json
   ses_identity_arn         = module.ses.identity_arn
 
+  // TEMPORARY: Bedrock is blocked by a billing problem on the AWS payer account (INVALID_PAYMENT_INSTRUMENT),
+  // so the app calls the direct Anthropic API with the ANTHROPIC_API_KEY secret. Once billing is fixed set
+  // this back to "bedrock" (or remove the line): no code change, the Bedrock IAM policy is still in place.
+  llm_provider = "anthropic"
+
   // Non-secret configuration; everything else uses the app's defaults.
   environment = {
     NEXT_PUBLIC_APP_URL = "https://${var.domain}"

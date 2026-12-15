@@ -117,6 +117,17 @@ variable "bedrock_model_id" {
   default     = "us.anthropic.claude-sonnet-4-6"
 }
 
+variable "llm_provider" {
+  description = "Which API the app calls Claude through: \"bedrock\" (default) or \"anthropic\" (direct API, needs the ANTHROPIC_API_KEY secret)."
+  type        = string
+  default     = "bedrock"
+
+  validation {
+    condition     = contains(["bedrock", "anthropic"], var.llm_provider)
+    error_message = "llm_provider must be \"bedrock\" or \"anthropic\"."
+  }
+}
+
 variable "bedrock_model_regions" {
   description = "Regions the inference profile routes to (aws bedrock get-inference-profile)."
   type        = list(string)
@@ -319,6 +330,7 @@ resource "aws_ecs_task_definition" "app" {
         AWS_REGION       = local.region
         BEDROCK_MODEL_ID = var.bedrock_model_id
         HOSTNAME         = "0.0.0.0"
+        LLM_PROVIDER     = var.llm_provider
       }) : { name = k, value = v }]
       secrets = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
 

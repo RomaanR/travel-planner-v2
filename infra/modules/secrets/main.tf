@@ -42,6 +42,7 @@ variable "owner_secrets" {
   type        = set(string)
   default = [
     "ADMIN_USER_ID",
+    "ANTHROPIC_API_KEY", // used only while LLM_PROVIDER=anthropic (Bedrock needs no key)
     "CLERK_SECRET_KEY",
     "CLERK_WEBHOOK_SECRET",
     "DATABASE_URL",
