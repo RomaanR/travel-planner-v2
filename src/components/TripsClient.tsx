@@ -7,7 +7,7 @@ import Link from "next/link";
 import { WifiOff, ArrowRight, Loader2, Trash2, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 import { useOfflineTrips } from "@/hooks/useOfflineTrips";
 import type { CachedTrip } from "@/hooks/useOfflineTrips";
 import ShareButton from "@/components/ShareButton";

@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { BACK_PILL } from "@/lib/ui";

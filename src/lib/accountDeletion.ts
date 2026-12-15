@@ -1,34 +1,36 @@
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { BLOCKING_SUBSCRIPTION_STATUSES } from "@/lib/billing";
+import { tombstoneKeyForEmail } from "@/lib/freeCredits";
+import { deleteUserDataWith } from "@/lib/accountDeletionCore";
+import { isProduction } from "@/lib/auth/config";
+import { authError } from "@/lib/auth/log";
 
 /**
- * Removes a deleted Clerk user's personal data. Idempotent — safe on webhook retries.
- *
- * - Cancels any live Stripe subscription immediately, so a deleted account is never billed again.
- * - Deletes saved trips and the user profile.
- * - Detaches cost logs (kept anonymously for unit-economics reporting).
- * - Keeps Subscription / Invoice / Dispute rows: financial records we must retain.
- *   They hold only the opaque Clerk ID, which no longer resolves to a person.
+ * Removes a deleted user's personal data. Idempotent — safe to retry. `email` (from the ID token) is
+ * used only to re-key the cost logs to a hashed tombstone; see accountDeletionCore.ts for the rules.
  */
-export async function deleteUserData(userId: string): Promise<void> {
-  const profile = await prisma.userProfile.findUnique({
-    where:  { id: userId },
-    select: { stripeCustomerId: true },
-  });
-
-  if (profile?.stripeCustomerId) {
-    const subs = await stripe.subscriptions.list({ customer: profile.stripeCustomerId, status: "all", limit: 20 });
-    for (const sub of subs.data) {
-      if (BLOCKING_SUBSCRIPTION_STATUSES.includes(sub.status)) {
-        await stripe.subscriptions.cancel(sub.id);
-      }
-    }
-  }
-
-  await prisma.$transaction([
-    prisma.trip.deleteMany({ where: { userId } }),
-    prisma.costLog.updateMany({ where: { userId }, data: { userId: null } }),
-    prisma.userProfile.deleteMany({ where: { id: userId } }),
-  ]);
+export async function deleteUserData(userId: string, email?: string | null): Promise<void> {
+  await deleteUserDataWith(
+    {
+      prisma: {
+        userProfile: prisma.userProfile,
+        deleteInTransaction: async (id, costLogOwner) => {
+          await prisma.$transaction([
+            prisma.trip.deleteMany({ where: { userId: id } }),
+            prisma.costLog.updateMany({ where: { userId: id }, data: { userId: costLogOwner } }),
+            prisma.userProfile.deleteMany({ where: { id } }),
+          ]);
+        },
+      },
+      stripeConfigured: () => !!process.env.STRIPE_SECRET_KEY,
+      stripe,
+      blockingStatuses: BLOCKING_SUBSCRIPTION_STATUSES,
+      tombstoneKey: (e) => tombstoneKeyForEmail(e),
+      strict: () => isProduction(process.env),
+      log: authError,
+    },
+    userId,
+    email,
+  );
 }

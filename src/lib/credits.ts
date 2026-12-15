@@ -1,5 +1,7 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { FREE_MONTHLY_GENERATIONS, freeCreditsRemaining, tombstoneKeyForEmail } from "@/lib/freeCredits";
+
+export { FREE_MONTHLY_GENERATIONS, freeCreditsRemaining };
 
 // ─── Credits ──────────────────────────────────────────────────────────────────
 // One rule set for every generation entry point and every page that shows a balance.
@@ -15,25 +17,8 @@ import { prisma } from "@/lib/db";
 // (src/lib/generationStore.ts) — so a retry or reload never charges twice.
 // Failures on our side are never charged.
 
-export const FREE_MONTHLY_GENERATIONS = 5;
 export const PREMIUM_MONTHLY_CREDITS  = 10;
 export const FREE_MAX_DAYS            = 3;
-
-const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-
-type Db = Prisma.TransactionClient | PrismaClient;
-
-/** Free-tier generations left in the rolling 30-day window. */
-export async function freeCreditsRemaining(db: Db, userId: string, bonusCredits: number): Promise<number> {
-  const used = await db.costLog.count({
-    where: {
-      userId,
-      createdAt: { gte: new Date(Date.now() - WINDOW_MS) },
-      success:   true,
-    },
-  });
-  return Math.max(0, FREE_MONTHLY_GENERATIONS + bonusCredits - used);
-}
 
 export type CreditStatus = {
   isPremium: boolean;
@@ -42,7 +27,7 @@ export type CreditStatus = {
 };
 
 /** Current balance for a signed-in user. Read-only — safe to call from any page. */
-export async function getCreditStatus(userId: string): Promise<CreditStatus> {
+export async function getCreditStatus(userId: string, email?: string | null): Promise<CreditStatus> {
   const profile = await prisma.userProfile.findUnique({
     where:  { id: userId },
     select: { isPremium: true, availableCredits: true, bonusCredits: true },
@@ -53,7 +38,7 @@ export async function getCreditStatus(userId: string): Promise<CreditStatus> {
   }
   return {
     isPremium: false,
-    remaining: await freeCreditsRemaining(prisma, userId, profile?.bonusCredits ?? 0),
+    remaining: await freeCreditsRemaining(prisma, userId, profile?.bonusCredits ?? 0, await tombstoneKeyForEmail(email)),
     maxDays:   FREE_MAX_DAYS,
   };
 }
@@ -82,9 +67,9 @@ export async function refundPremiumCredit(userId: string): Promise<void> {
  * After a charged free generation, refresh the stored snapshot used by the
  * admin dashboard. Decisions never read this value for free users.
  */
-export async function recordFreeGeneration(userId: string): Promise<void> {
+export async function recordFreeGeneration(userId: string, email?: string | null): Promise<void> {
   const profile = await prisma.userProfile.findUnique({ where: { id: userId }, select: { bonusCredits: true } });
-  const remaining = await freeCreditsRemaining(prisma, userId, profile?.bonusCredits ?? 0);
+  const remaining = await freeCreditsRemaining(prisma, userId, profile?.bonusCredits ?? 0, await tombstoneKeyForEmail(email));
   await prisma.userProfile.upsert({
     where:  { id: userId },
     create: { id: userId, availableCredits: remaining, totalGenerations: 1 },

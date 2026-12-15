@@ -1,6 +1,9 @@
 import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
+import { isProduction } from "./auth/config.ts";
+import { PepperMissingError, tombstoneKeyFromEnv } from "./auth/emailKey.ts";
+import { authError } from "./auth/log.ts";
 
 // Redis calls on the public photo, map and analytics routes (the limiters used through limitFailOpen(),
 // withinDailyBudget() and withTimeout()) give up after this long and let the request through, so a
@@ -268,3 +271,125 @@ export const staticmapRatelimit = new Ratelimit({
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:staticmap",
 });
+
+// ─── Auth limiters (sign-up, sign-in, codes) ──────────────────────────────────
+// Fail-closed ones guard account creation and code guessing, so an outage must not open them.
+// Fail-open ones only slow credential stuffing (Cognito throttles on its own), so an outage must not
+// lock everyone out. Email-keyed limiters use the tombstone-style HMAC, never the raw address.
+
+// 5 sign-ups per IP (IPv6: its /64) per 24 hours. Fail closed.
+export const signUpIpRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(5, "24 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:signup-ip",
+});
+
+// 5 sign-up / forgot-password requests per email per hour. Fail closed. (Resend has its own, below.)
+export const emailActionRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(5, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:email-action",
+});
+
+// 5 resend-code requests per email per hour, and 10 per IP per hour. Their own budgets: unauthenticated
+// resend calls must not drain the per-email budget that sign-up and forgot-password share. Fail closed.
+export const resendEmailRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(5, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:resend-email",
+});
+export const resendIpRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(10, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:resend-ip",
+});
+
+// 30 sign-in attempts per IP per 15 minutes. Fail open.
+export const signInIpRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(30, "15 m"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:signin-ip",
+});
+
+// 10 sign-in attempts per email per 15 minutes. Fail open.
+export const signInEmailRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(10, "15 m"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:signin-email",
+});
+
+// 10 confirmation / reset-code verifications per email per hour. Fail closed.
+export const codeVerifyRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(10, "1 h"),
+  analytics: true,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:auth:code-verify",
+});
+
+/** allowed: let the request continue. unavailable: Redis could not answer (allowed then depends on the mode). */
+export type LimitOutcome = { allowed: boolean; unavailable: boolean };
+type LimiterLike = { limit(key: string): Promise<{ success: boolean; reason?: string }> };
+
+/**
+ * Runs one limiter. A Redis error, or Upstash's own timeout (success:true, reason "timeout", nothing
+ * counted), is an outage: "open" lets the request through, "closed" refuses it. A real limit hit is
+ * { allowed: false, unavailable: false }, so routes can answer 429 for it and 503 for an outage.
+ */
+export async function checkLimit(limiter: LimiterLike, key: string, mode: "open" | "closed"): Promise<LimitOutcome> {
+  try {
+    const result = await limiter.limit(key);
+    if (result.reason === "timeout") {
+      warnLimiterUnavailable("timeout");
+      return { allowed: mode === "open", unavailable: true };
+    }
+    return { allowed: result.success, unavailable: false };
+  } catch (err) {
+    warnLimiterUnavailable(err instanceof Error ? err.name : "unknown");
+    return { allowed: mode === "open", unavailable: true };
+  }
+}
+
+// An IP already reduced by getClientIp() ends in "/64": reducing it again would mangle it.
+const ipLimitKey = (ip: string): string => (ip.endsWith("/64") ? ip : normalizeIp(ip));
+
+// Key building (the pepper may be missing) happens inside the same outage handling as the Redis call.
+async function limitWithKey(limiter: LimiterLike, makeKey: () => Promise<string> | string, mode: "open" | "closed"): Promise<LimitOutcome> {
+  let key: string;
+  try {
+    key = await makeKey();
+  } catch (err) {
+    warnLimiterUnavailable("key");
+    // Every sign-up and forgot-password attempt lands here when the pepper is missing: make it loud (throttled).
+    if (err instanceof PepperMissingError && isProduction(process.env)) authError("auth_pepper_missing", { cause: "limiter" });
+    return { allowed: mode === "open", unavailable: true };
+  }
+  return checkLimit(limiter, key, mode);
+}
+
+export const limitSignUpIp = (ip: string, limiter: LimiterLike = signUpIpRatelimit) =>
+  limitWithKey(limiter, () => ipLimitKey(ip), "closed");
+export const limitEmailAction = (email: string, limiter: LimiterLike = emailActionRatelimit) =>
+  limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
+export const limitResendEmail = (email: string, limiter: LimiterLike = resendEmailRatelimit) =>
+  limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
+export const limitResendIp = (ip: string, limiter: LimiterLike = resendIpRatelimit) =>
+  limitWithKey(limiter, () => ipLimitKey(ip), "closed");
+export const limitCodeVerify = (email: string, limiter: LimiterLike = codeVerifyRatelimit) =>
+  limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "closed");
+export const limitSignInIp = (ip: string, limiter: LimiterLike = signInIpRatelimit) =>
+  limitWithKey(limiter, () => ipLimitKey(ip), "open");
+export const limitSignInEmail = (email: string, limiter: LimiterLike = signInEmailRatelimit) =>
+  limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "open");

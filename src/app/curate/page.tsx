@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import type { Metadata } from "next";
-import { auth } from "@clerk/nextjs/server";
+import { getCurrentUser } from "@/lib/auth";
 import { getCreditStatus } from "@/lib/credits";
 import CurateClient from "./CurateClient";
 
@@ -13,15 +13,15 @@ export const metadata: Metadata = {
 };
 
 export default async function CuratePage() {
-  const { userId } = await auth();
+  const user = await getCurrentUser();
 
   // Anonymous visitors skip the credits system entirely — their generation
   // quota is enforced server-side by IP in /api/itinerary-stream instead.
-  if (!userId) {
+  if (!user) {
     return <CurateClient credits={undefined} />;
   }
 
   // Same rules the generation route enforces (src/lib/credits.ts).
-  const { remaining } = await getCreditStatus(userId);
+  const { remaining } = await getCreditStatus(user.userId, user.email);
   return <CurateClient credits={remaining} />;
 }

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { auth } from "@clerk/nextjs/server";
+import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { getCreditStatus } from "@/lib/credits";
 import Navbar from "@/components/Navbar";
@@ -53,9 +53,9 @@ export const metadata: Metadata = {
 };
 
 export default async function DashboardPage() {
-  const { userId } = await auth();
+  const user = await getCurrentUser();
 
-  if (!userId) {
+  if (!user) {
     return (
       <>
         <Navbar />
@@ -69,8 +69,9 @@ export default async function DashboardPage() {
   // ── Data fetching ──────────────────────────────────────────────────────────
   // Read-only: the balance comes from the same rules the generation route
   // enforces (src/lib/credits.ts). Viewing this page never changes credits.
+  const { userId } = user;
   const [credit, profile, recentTrips, allTrips] = await Promise.all([
-    getCreditStatus(userId),
+    getCreditStatus(userId, user.email),
     prisma.userProfile.findUnique({ where: { id: userId }, select: { totalGenerations: true } }),
     prisma.trip.findMany({
       where:     { userId },

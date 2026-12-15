@@ -1,4 +1,4 @@
-import { createHmac, hkdfSync, randomUUID, timingSafeEqual } from "crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "crypto";
 import type { ItineraryResponse } from "@/types/itinerary";
 
 // ─── Save tokens ──────────────────────────────────────────────────────────────
@@ -21,16 +21,11 @@ export type SaveTokenPayload = {
 };
 
 function signingKey(): Buffer {
-  const dedicated = process.env.ITINERARY_SIGNING_SECRET;
-  if (dedicated) return Buffer.from(dedicated, "utf8");
-
-  // Fallback: derive a purpose-specific key from the Clerk secret (always set in
-  // production). HKDF with a distinct label keeps the two uses independent.
-  const clerkSecret = process.env.CLERK_SECRET_KEY;
-  if (!clerkSecret) {
-    throw new Error("Set ITINERARY_SIGNING_SECRET (or CLERK_SECRET_KEY) to sign itineraries.");
+  const secret = process.env.ITINERARY_SIGNING_SECRET;
+  if (!secret) {
+    throw new Error("Set ITINERARY_SIGNING_SECRET to sign itineraries.");
   }
-  return Buffer.from(hkdfSync("sha256", clerkSecret, "travalbee", "itinerary-save-token-v1", 32));
+  return Buffer.from(secret, "utf8");
 }
 
 const sign = (data: string) => createHmac("sha256", signingKey()).update(data).digest("base64url");

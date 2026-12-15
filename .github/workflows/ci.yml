@@ -36,6 +36,6 @@ jobs:
           build-args: |
             NEXT_PUBLIC_APP_URL=https://travalbee.com
             NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=ci-placeholder
-            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_Y2ljZC1wbGFjZWhvbGRlci5jbGVyay5hY2NvdW50cy5kZXYk
+            NEXT_PUBLIC_TURNSTILE_SITE_KEY=ci-placeholder
           cache-from: type=gha
           cache-to: type=gha,mode=max

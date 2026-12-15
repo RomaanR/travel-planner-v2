@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import { Cormorant_Garamond, DM_Sans } from "next/font/google";
-import { ClerkProvider } from "@clerk/nextjs";
 import { Toaster } from "sonner";
 import CookieBanner from "@/components/CookieBanner";
+import { AuthProvider } from "@/lib/auth-client";
 import "./globals.css";
 
 const cormorant = Cormorant_Garamond({
@@ -94,11 +94,7 @@ export default function RootLayout({
       <body className="bg-paper text-ink antialiased overflow-x-clip print:overflow-visible print:h-auto">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ORG_JSON_LD }} />
         <div className="w-full max-w-[100vw] overflow-x-clip relative print:overflow-visible print:h-auto print:block">
-        {process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ? (
-          <ClerkProvider>{children}</ClerkProvider>
-        ) : (
-          children
-        )}
+        <AuthProvider>{children}</AuthProvider>
         </div>
         <Toaster
           position="bottom-right"

@@ -6,7 +6,7 @@ import { Suspense, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Check, Loader2 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useAuth, SignInButton } from "@clerk/nextjs";
+import { useAuth, SignInButton } from "@/lib/auth-client";
 import Navbar from "@/components/Navbar";
 import Link from "next/link";
 import BackButton from "@/components/BackButton";
@@ -14,17 +14,17 @@ import SiteFooter from "@/components/SiteFooter";
 import { toast } from "sonner";
 
 const FREE_FEATURES = [
-  "5 AI Itineraries per month",
+  "5 Itineraries per month",
   "Up to 3 days per trip",
   "Standard Transit Modes",
   "Basic PDF Export",
-  "Standard AI Routing",
+  "Standard Routing",
 ];
 
 const PRO_FEATURES = [
-  "10 AI Itineraries per month",
+  "10 Itineraries per month",
   "Up to 14 days per trip",
-  "Dedicated AI Concierge for personalised travel enquiries",
+  "Dedicated Concierge for personalised travel enquiries",
   "Advanced Transit (Car/Regional)",
 ];
 

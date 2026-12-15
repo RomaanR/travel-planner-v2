@@ -7,7 +7,7 @@ import dynamic from "next/dynamic";
 import MobileMenu from "@/components/MobileMenu";
 import { Home } from "lucide-react";
 
-// Load Clerk auth components client-side only — prevents SSR throws when no key is configured
+// Load auth components client-side only — session state is only known after the first /api/auth/session read
 const NavbarAuth = dynamic(() => import("./NavbarAuth"), { ssr: false });
 
 export default function Navbar() {
