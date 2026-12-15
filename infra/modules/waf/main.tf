@@ -15,6 +15,11 @@
 // 16 KB of a body anyway. Body size is limited in the app (src/preload/server-preload.cjs), see
 // docs/aws-infra-requirements.md. Count keeps the metric so the hits stay visible.
 //
+// SizeRestrictions_QUERYSTRING is overridden to Count too. It blocks query strings over 2 KB, but Clerk's
+// sign-in redirect appends a __clerk_handshake=<JWT> token that is longer than that, so sign-in got a
+// CloudFront 403. The other Common rules (SQLi, XSS, bad input) still inspect the query string, and Node's
+// header size limit still caps its length.
+//
 // Every rule publishes CloudWatch metrics and keeps sampled requests. There is no WAF logging to S3 or
 // Firehose yet (storage and delivery cost); add it with the observability step.
 //
@@ -54,7 +59,7 @@ locals {
   managed_groups = {
     ip-reputation    = { priority = 0, group = "AWSManagedRulesAmazonIpReputationList", count_rules = [] }
     known-bad-inputs = { priority = 50, group = "AWSManagedRulesKnownBadInputsRuleSet", count_rules = [] }
-    common           = { priority = 60, group = "AWSManagedRulesCommonRuleSet", count_rules = ["SizeRestrictions_BODY"] }
+    common           = { priority = 60, group = "AWSManagedRulesCommonRuleSet", count_rules = ["SizeRestrictions_BODY", "SizeRestrictions_QUERYSTRING"] }
   }
 
   // path = null counts every request; otherwise only requests whose path starts with it.
