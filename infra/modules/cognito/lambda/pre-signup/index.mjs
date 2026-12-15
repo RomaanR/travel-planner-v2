@@ -93,7 +93,8 @@ export function createHandler({ cognito = createSdkCognito(), log = logLine } = 
       throw new Error("EMAIL_NOT_VERIFIED");
     }
     const userName = event.userName ?? "";
-    if (!userName.startsWith(GOOGLE_PREFIX) || userName.length === GOOGLE_PREFIX.length) {
+    // The pool is case-insensitive, so Cognito may hand the federated user name over lower-cased ("google_<sub>").
+    if (!userName.toLowerCase().startsWith(GOOGLE_PREFIX.toLowerCase()) || userName.length === GOOGLE_PREFIX.length) {
       log({ trigger: event.triggerSource, outcome: "refused_unknown_provider" });
       throw new Error("UNKNOWN_PROVIDER");
     }
