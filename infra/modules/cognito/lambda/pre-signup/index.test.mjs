@@ -104,6 +104,14 @@ describe("pre sign-up: external provider (Google)", () => {
     }
   });
 
+  it("accepts the lower-cased user name a case-insensitive pool hands over and links with the Google sub", async () => {
+    const { handler, calls } = setup([user({ username: "native-sub-1", status: "CONFIRMED" })]);
+    const res = await handler(event("PreSignUp_ExternalProvider", { userName: "google_1234567890" }));
+    assert.equal(res.response.autoConfirmUser, true);
+    assert.equal(calls.link.length, 1);
+    assert.equal(calls.link[0].googleSub, "1234567890");
+  });
+
   it("refuses a user name that is not a Google one", async () => {
     for (const userName of ["Facebook_1", "Google_", null]) {
       const { handler } = setup([]);
