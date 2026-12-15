@@ -6,6 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import Image from "next/image";
 import { Menu, X } from "lucide-react";
+import { openAuthDialog, useAuth, useSignOut } from "@/lib/auth-client";
 
 // ── Nav items ─────────────────────────────────────────────────────────────────
 
@@ -34,7 +35,14 @@ export default function MobileMenu() {
     return () => { document.body.style.overflow = ""; };
   }, [open]);
 
+  const { isSignedIn } = useAuth();
+  const signOut = useSignOut();
+
   function close() { setOpen(false); }
+
+  // The sign-in dialog sits below this overlay, so close the menu first.
+  function signIn() { close(); openAuthDialog(); }
+  async function handleSignOut() { close(); await signOut(); }
 
   return (
     <>
@@ -88,7 +96,7 @@ export default function MobileMenu() {
               </div>
 
               {/* Nav links — staggered slide-up */}
-              <div className="flex flex-col items-center justify-center flex-1 px-8">
+              <div className="flex flex-col items-center flex-1 px-8 py-6 overflow-y-auto before:content-[''] before:flex-1 after:content-[''] after:flex-1">
                 {NAV_LINKS.map((link, i) => (
                   <motion.div
                     key={`${link.label}-${i}`}
@@ -107,6 +115,41 @@ export default function MobileMenu() {
                     </Link>
                   </motion.div>
                 ))}
+
+                {/* Account entries - the signed-in state is only known after the first session read */}
+                {isSignedIn === true && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 10 }}
+                    transition={{ duration: 0.4, ease: "easeOut", delay: 0.05 + NAV_LINKS.length * 0.08 }}
+                    className="flex flex-col items-center"
+                  >
+                    <Link
+                      href="/account"
+                      onClick={close}
+                      className="block font-serif italic text-4xl text-ink hover:text-ink-light
+                                 transition-colors duration-200 text-center mb-6"
+                    >
+                      Account
+                    </Link>
+                    <button onClick={handleSignOut} className="micro-copy text-ink-light hover:text-ink transition-colors py-2">
+                      Sign out
+                    </button>
+                  </motion.div>
+                )}
+                {isSignedIn === false && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 10 }}
+                    transition={{ duration: 0.4, ease: "easeOut", delay: 0.05 + NAV_LINKS.length * 0.08 }}
+                  >
+                    <button onClick={signIn} className="micro-copy bg-ink text-paper px-8 py-3 hover:bg-burnt-orange transition-colors duration-300">
+                      Sign in
+                    </button>
+                  </motion.div>
+                )}
               </div>
 
               {/* Footer accent */}

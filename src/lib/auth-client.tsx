@@ -22,11 +22,12 @@ import {
   useState,
 } from "react";
 import type { MouseEvent as ReactMouseEvent, ReactElement, ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
-import UserMenuView from "@/components/auth/UserMenuView";
+import { initialFromEmail } from "@/components/account/accountModel";
 import {
   GOOGLE_FAILED_MESSAGE,
   authFetch,
@@ -222,7 +223,7 @@ export function SignInButton({ children, returnTo }: SignInButtonProps) {
   );
 }
 
-// ── Sign out / account menu ───────────────────────────────────────────────────
+// ── Sign out / account link ───────────────────────────────────────────────────
 
 /** Returns a function that signs out (optionally on every device) and refreshes the UI. */
 export function useSignOut() {
@@ -240,21 +241,19 @@ export function useSignOut() {
   );
 }
 
-/** Replaces Clerk's UserButton. Renders nothing unless a user is signed in. */
+/** Replaces Clerk's UserButton: the initial avatar, linking to the /account page. Renders nothing unless a user is signed in. */
 export function UserMenu() {
   const user = useAuthUser();
-  const signOut = useSignOut();
+  const pathname = usePathname();
   if (!user) return null;
   return (
-    <UserMenuView
-      email={user.email}
-      provider={user.provider}
-      onSignOut={() => signOut()}
-      onSignOutEverywhere={() => signOut({ everywhere: true })}
-      onDeleted={() => {
-        try { localStorage.removeItem(`seek_wander_archive:${user.userId}`); } catch { /* non-fatal */ }
-        window.location.assign("/"); // full reload: drops every cached in-memory trace of the session
-      }}
-    />
+    <Link
+      href="/account"
+      aria-label="Account"
+      aria-current={pathname === "/account" ? "page" : undefined}
+      className="w-8 h-8 flex items-center justify-center bg-ink text-paper micro-copy tracking-normal hover:bg-burnt-orange transition-colors duration-300 rounded-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+    >
+      {initialFromEmail(user.email)}
+    </Link>
   );
 }

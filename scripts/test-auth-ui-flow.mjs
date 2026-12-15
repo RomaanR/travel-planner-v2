@@ -378,7 +378,7 @@ test("the reducer does not mutate its input", () => {
 test("auth UI sources never touch web storage for secrets or log to the console", () => {
   const dir = new URL("../src/components/auth/", import.meta.url);
   const files = readdirSync(dir).filter((f) => /\.(ts|tsx)$/.test(f));
-  assert.ok(files.length >= 5, files.join(","));
+  assert.ok(files.length >= 4, files.join(","));
   for (const f of files) {
     const src = readFileSync(new URL(f, dir), "utf8");
     assert.doesNotMatch(src, /localStorage|sessionStorage|document\.cookie|console\./, f);
