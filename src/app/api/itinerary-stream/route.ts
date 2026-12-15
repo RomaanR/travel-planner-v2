@@ -2,7 +2,7 @@
 // Returns a ReadableStream of NDJSON events so the UI can render enriched
 // itinerary days as they become available.
 
-import { auth } from "@clerk/nextjs/server";
+import { getCurrentUser } from "@/lib/auth";
 import { z } from "zod";
 
 import { prisma } from "@/lib/db";
@@ -641,7 +641,8 @@ export async function POST(req: Request) {
   // credit reservation), so a bad request never costs a visitor their daily trip.
 
   // ── Identity ─────────────────────────────────────────────────────────────────
-  const { userId } = await auth();
+  const user   = await getCurrentUser({ checkRevoked: true });
+  const userId = user?.userId ?? null;
   const ip = getClientIp(req.headers, "/api/itinerary-stream");
   if (!userId && !ip) {
     return Response.json({ error: "Unable to process request" }, { status: 400 });
@@ -676,7 +677,7 @@ export async function POST(req: Request) {
   }
 
   // ── Entitlement (read-only) ──────────────────────────────────────────────────
-  const credit = userId ? await getCreditStatus(userId) : null;
+  const credit = userId ? await getCreditStatus(userId, user?.email) : null;
   const isPremium = credit?.isPremium ?? false;
 
   // Guests and free users share the free-tier trip length.
@@ -1014,7 +1015,7 @@ export async function POST(req: Request) {
         try {
           // Premium: the credit was reserved up front. Free: the CostLog row above is the charge.
           if (isPremium) await recordPremiumGeneration(userId);
-          else           await recordFreeGeneration(userId);
+          else           await recordFreeGeneration(userId, user?.email);
         } catch (err) {
           console.error("[itinerary-stream] Failed to update generation counters:", err);
         }

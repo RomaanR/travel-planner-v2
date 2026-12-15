@@ -1,11 +1,11 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 
 // ─── DELETE /api/trips/[id] ───────────────────────────────────────────────────
 // Permanently deletes a trip from the authenticated user's archive.
 //
 // Security model:
-//  1. 401 if the caller has no Clerk session (unauthenticated)
+//  1. 401 if the caller has no session (unauthenticated)
 //  2. Neutral 404 for both "trip does not exist" AND "trip belongs to another
 //     user" — identical surface so the existence of any given ID is never leaked
 //  3. deleteMany({ where: { id, userId } }) enforces ownership at the DB layer,
@@ -16,7 +16,7 @@ export async function DELETE(
   { params }: { params: { id: string } }
 ) {
   // ── 1. Auth guard ────────────────────────────────────────────────────────────
-  const { userId } = await auth();
+  const { userId } = await auth({ checkRevoked: true });
   if (!userId) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }

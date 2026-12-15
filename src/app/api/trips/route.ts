@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getDestinationPhotoUrl } from "@/lib/getPlacePhoto";
@@ -12,7 +12,7 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Rate limit per userId — prevents a leaked Clerk token being used to hammer
+  // Rate limit per userId — prevents a leaked session token being used to hammer
   // this endpoint and exhaust Google Places API quota (one call per saved trip).
   const { success } = await tripsRatelimit.limit(userId);
   if (!success) {

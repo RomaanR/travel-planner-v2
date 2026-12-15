@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "test": "node --test scripts/test-logic.mjs scripts/test-client-ip-edge.mjs scripts/test-stream-protocol.mjs scripts/test-bedrock-errors.mjs scripts/test-llm-provider.mjs scripts/test-sigterm-drain.mjs scripts/test-qa2.mjs scripts/test-qa3.mjs scripts/test-qa4.mjs scripts/test-photo.mjs scripts/test-server-preload.mjs scripts/test-auth-verify.mjs scripts/test-auth-cookies-csrf.mjs scripts/test-auth-cognito.mjs scripts/test-auth-session.mjs scripts/test-auth-email-limits.mjs scripts/test-auth-log.mjs",
+    "test": "node --test scripts/test-logic.mjs scripts/test-client-ip-edge.mjs scripts/test-stream-protocol.mjs scripts/test-bedrock-errors.mjs scripts/test-llm-provider.mjs scripts/test-sigterm-drain.mjs scripts/test-qa2.mjs scripts/test-qa3.mjs scripts/test-qa4.mjs scripts/test-photo.mjs scripts/test-server-preload.mjs scripts/test-auth-verify.mjs scripts/test-auth-cookies-csrf.mjs scripts/test-auth-cognito.mjs scripts/test-auth-session.mjs scripts/test-auth-email-limits.mjs scripts/test-auth-log.mjs scripts/test-auth-server-credits.mjs scripts/test-auth-server-delete.mjs scripts/test-auth-server-guards.mjs",
     "postinstall": "prisma generate"
   },
   "dependencies": {

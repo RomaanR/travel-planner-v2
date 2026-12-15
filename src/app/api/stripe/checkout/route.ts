@@ -1,9 +1,9 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { getCurrentUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
 import { BLOCKING_SUBSCRIPTION_STATUSES } from "@/lib/billing";
-import { freeCreditsRemaining } from "@/lib/credits";
+import { freeCreditsRemaining, tombstoneKeyForEmail } from "@/lib/freeCredits";
 import { appBaseUrl } from "@/lib/appUrl";
 import { checkoutRatelimit } from "@/lib/ratelimit";
 
@@ -17,14 +17,13 @@ function alreadySubscribed() {
 }
 
 /** One Stripe customer per user, created once and reused for every checkout. */
-async function getOrCreateCustomerId(userId: string, existing: string | null): Promise<string> {
+async function getOrCreateCustomerId(userId: string, email: string, existing: string | null): Promise<string> {
   if (existing) return existing;
 
-  const user     = await currentUser();
   // The idempotency key makes concurrent first checkouts resolve to the same customer.
   const customer = await stripe.customers.create(
     {
-      email:    user?.primaryEmailAddress?.emailAddress,
+      email:    email || undefined,
       metadata: { clerkUserId: userId },
     },
     { idempotencyKey: `travalbee-customer-${userId}` },
@@ -32,17 +31,19 @@ async function getOrCreateCustomerId(userId: string, existing: string | null): P
 
   await prisma.userProfile.upsert({
     where:  { id: userId },
-    create: { id: userId, stripeCustomerId: customer.id, availableCredits: await freeCreditsRemaining(prisma, userId, 0) },
+    create: { id: userId, stripeCustomerId: customer.id, availableCredits: await freeCreditsRemaining(prisma, userId, 0, await tombstoneKeyForEmail(email)) },
     update: { stripeCustomerId: customer.id },
   });
   return customer.id;
 }
 
 export async function POST() {
-  const { userId } = await auth();
-  if (!userId) {
+  const user = await getCurrentUser({ checkRevoked: true });
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
+
+  const { userId, email } = user;
 
   const { success: withinLimit } = await checkoutRatelimit.limit(userId);
   if (!withinLimit) {
@@ -65,7 +66,7 @@ export async function POST() {
     if (localActive) return alreadySubscribed();
 
     const profile    = await prisma.userProfile.findUnique({ where: { id: userId } });
-    const customerId = await getOrCreateCustomerId(userId, profile?.stripeCustomerId ?? null);
+    const customerId = await getOrCreateCustomerId(userId, email, profile?.stripeCustomerId ?? null);
 
     const remote = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
     if (remote.data.some((s) => BLOCKING_SUBSCRIPTION_STATUSES.includes(s.status))) {

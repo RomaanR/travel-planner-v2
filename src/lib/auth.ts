@@ -11,7 +11,7 @@
 //       token was issued (revocation.ts; fails open). USE THIS (or requireFreshUser) on every route
 //       that spends money or mutates data: itinerary-stream, saveTrip, checkout, delete.
 //   getCurrentUser(): Promise<SessionUser | null>
-//       SessionUser = { userId; email; emailVerified; provider: "password" | "google"; cognitoUsername }
+//       SessionUser = { userId; email; emailVerified; provider: "password" | "google"; cognitoUsername; authTime? }
 //       userId is the Cognito `sub`. cognitoUsername is the pool username, needed for admin calls on
 //       Google users (see src/lib/auth/admin.ts).
 //   getCurrentUser({ checkRevoked? }) takes the same option.
@@ -41,6 +41,8 @@ export type SessionUser = {
   emailVerified: boolean;
   provider: "password" | "google";
   cognitoUsername: string;
+  /** Epoch seconds of the interactive sign-in (the ID token's auth_time), when the token carries it. */
+  authTime?: number;
 };
 
 export class AuthError extends Error {
@@ -92,6 +94,7 @@ export async function userFromCookies(getCookie: CookieGetter, opts: FacadeOptio
     // Federated (Google) ID tokens carry an `identities` claim; native users do not.
     provider: claims.identities ? "google" : "password",
     cognitoUsername: typeof claims["cognito:username"] === "string" ? claims["cognito:username"] : claims.sub,
+    ...(typeof claims.auth_time === "number" ? { authTime: claims.auth_time } : {}),
   };
 }
 
