@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
   LogIn,
 } from "lucide-react";
-import { SignedIn, SignedOut, SignInButton, useAuth } from "@clerk/nextjs";
+import { SignedIn, SignedOut, SignInButton, useAuth } from "@/lib/auth-client";
 import { saveTripToDb } from "@/app/actions/saveTrip";
 import { cacheNewTrip } from "@/hooks/useOfflineTrips";
 import { useStreamingItinerary } from "@/hooks/useStreamingItinerary";

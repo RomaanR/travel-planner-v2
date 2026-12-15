@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Trash2, X, Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { toast } from "sonner";
-import { useAuth } from "@clerk/nextjs";
+import { useAuth } from "@/lib/auth-client";
 
 // ── Props ─────────────────────────────────────────────────────────────────────
 

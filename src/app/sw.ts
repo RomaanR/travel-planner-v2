@@ -16,16 +16,6 @@ const serwist = new Serwist({
   clientsClaim: true,
   navigationPreload: true,
   runtimeCaching: [
-    // Clerk auth domains — never cache, always network-only
-    // SW interception causes "no-response" errors for clerk.browser.js and auth flows
-    {
-      matcher: /^https:\/\/.*\.clerk\.com\//,
-      handler: new NetworkOnly(),
-    },
-    {
-      matcher: /^https:\/\/clerk\.travalbee\.com\//,
-      handler: new NetworkOnly(),
-    },
     // API routes — always network-only, never serve from SW cache
     // Caching /api/* causes stale responses and no-response errors on dynamic routes
     {

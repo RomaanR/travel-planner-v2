@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { SignInButton } from "@clerk/nextjs";
+import { SignInButton } from "@/lib/auth-client";
 import { Lock } from "lucide-react";
 
 export default function UnauthenticatedState() {
@@ -35,7 +35,7 @@ export default function UnauthenticatedState() {
         planning your next journey.
       </p>
 
-      {/* CTA — Clerk modal sign-in, styled as primary ink button */}
+      {/* CTA — opens the sign-in dialog, styled as primary ink button */}
       <SignInButton mode="modal">
         <button className="inline-flex items-center gap-3 bg-ink text-paper micro-copy px-8 py-4
                            hover:bg-burnt-orange transition-colors duration-300 cursor-pointer">
