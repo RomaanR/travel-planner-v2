@@ -26,6 +26,8 @@ env:
   AWS_REGION: us-east-2
   ROLE_ARN: arn:aws:iam::058101181004:role/travalbee-github-deploy
   ECR_REPOSITORY: travalbee
+  # Image tags are immutable in ECR. The commit SHA alone cannot be rebuilt (for example after changing a
+  # NEXT_PUBLIC_* repository variable), so every run adds its run number and attempt to the tag.
   ECS_CLUSTER: travalbee
   ECS_SERVICE: travalbee-app
   ECS_FAMILY: travalbee-app
@@ -72,7 +74,7 @@ jobs:
           platforms: linux/arm64
           push: true
           provenance: false
-          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          tags: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}-r${{ github.run_number }}.${{ github.run_attempt }}
           build-args: |
             NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL }}
             NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=${{ vars.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY }}
@@ -82,7 +84,7 @@ jobs:
 
       - name: Register new task definition and roll out
         env:
-          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}-r${{ github.run_number }}.${{ github.run_attempt }}
         run: |
           set -euo pipefail
           # Clone the family's latest revision with only the image changed.
