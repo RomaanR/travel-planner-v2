@@ -312,9 +312,13 @@ resource "aws_ecs_task_definition" "app" {
 
       // BEDROCK_MODEL_ID comes from the same variable as the IAM policy so the two cannot drift
       // (it equals the default in src/lib/llm.ts).
+      // HOSTNAME must be set here: the Dockerfile ENV is overridden by the container hostname at run time,
+      // so Next.js would bind only to the task IP and the 127.0.0.1 container health check would be refused
+      // (ECS then replaces the task every ~2 minutes while the ALB still reports it healthy).
       environment = [for k, v in merge(var.environment, {
         AWS_REGION       = local.region
         BEDROCK_MODEL_ID = var.bedrock_model_id
+        HOSTNAME         = "0.0.0.0"
       }) : { name = k, value = v }]
       secrets = [for k, arn in var.secrets : { name = k, valueFrom = arn }]
 
