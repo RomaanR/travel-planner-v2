@@ -6,7 +6,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import LaunchCountdown from "./LaunchCountdown";
 
-// Load auth-aware CTA client-side only — prevents SSR throws when ClerkProvider is absent
+// Load auth-aware CTA client-side only — session state is only known client-side
 const BeginJourneyButton = dynamic(() => import("./BeginJourneyButton"), {
   ssr: false,
   loading: () => (

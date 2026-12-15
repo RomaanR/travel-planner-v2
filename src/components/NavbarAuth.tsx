@@ -1,6 +1,6 @@
 "use client";
 
-import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/nextjs";
+import { SignedIn, SignedOut, SignInButton, UserMenu } from "@/lib/auth-client";
 
 export default function NavbarAuth() {
   return (
@@ -14,13 +14,7 @@ export default function NavbarAuth() {
       </SignedOut>
 
       <SignedIn>
-        <UserButton
-          appearance={{
-            elements: {
-              avatarBox: "w-8 h-8",
-            },
-          }}
-        />
+        <UserMenu />
       </SignedIn>
     </div>
   );
