@@ -153,8 +153,8 @@ reach the app even when they are not part of the cache key.
 ### WAF, connection limits and request bodies
 
 **Terraform (`modules/waf`, scope CLOUDFRONT, us-east-1).** Default allow. In order: AWS IP reputation list, rate rules
-(per IP over 5 minutes: `/api/events` 300, `/api/itinerary-stream` 20, `/api/support` 10, all paths 2,000; the
-numbers are module variables), AWS Known Bad Inputs, AWS Common with `SizeRestrictions_BODY` overridden to Count
+(per IP over 5 minutes: `/api/events` 300, `/api/itinerary-stream` 20, `/api/auth/sign-up` 10 (priority 22),
+`/api/auth/` 300 (priority 25), `/api/support` 10, all paths 2,000; the numbers are module variables), AWS Known Bad Inputs, AWS Common with `SizeRestrictions_BODY` overridden to Count
 (it blocks bodies over 8 KB, while the save action legitimately posts up to 1 MiB and CloudFront WAF sees only
 the first 16 KB), and `SizeRestrictions_QUERYSTRING` also overridden to Count (it blocks query strings over
 2 KB, but Clerk's sign-in redirect appends a `__clerk_handshake` JWT longer than that; the SQLi/XSS and bad-input
@@ -249,6 +249,9 @@ guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 by
   currently blocked by a payment-instrument error on the account.
 - The execution role needs `secretsmanager:GetSecretValue` / `ssm:GetParameters` for the values below and
   CloudWatch Logs write access.
+- `cognito-idp:AdminDeleteUser`, `AdminUserGlobalSignOut` and `AdminGetUser` on the production user pool ARN only (account
+  deletion and "sign out everywhere"). SignUp, InitiateAuth, ConfirmSignUp, ForgotPassword and RevokeToken are unauthenticated
+  calls that carry `SECRET_HASH` and need no IAM.
 - Bedrock model access: the Anthropic use-case form must be submitted for the account (done by the owner).
 
 ### Environment
@@ -256,7 +259,8 @@ guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 by
 Build arguments (inlined into the browser bundle; the image build fails without the Clerk key):
 `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
 
-Task definition, secrets: `CLERK_SECRET_KEY`, `CLERK_WEBHOOK_SECRET`, `ADMIN_USER_ID`, `DATABASE_URL`, `DIRECT_URL`,
+Task definition, secrets: `COGNITO_CLIENT_SECRET`, `TURNSTILE_SECRET_KEY`, `EMAIL_HASH_PEPPER` (Cognito sign-in, see below),
+`CLERK_SECRET_KEY`, `CLERK_WEBHOOK_SECRET` (both go away with Clerk), `ADMIN_USER_ID`, `DATABASE_URL`, `DIRECT_URL`,
 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `MAPS_SERVER_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
 `STRIPE_PRICE_ID`, `ITINERARY_SIGNING_SECRET`, `CRON_SECRET`, `TRAVELPAYOUTS_MARKER`, `ANTHROPIC_API_KEY` (only read
 while `LLM_PROVIDER=anthropic`, see below).
@@ -287,12 +291,21 @@ write-only values. It is low value (it only keeps other CloudFront distributions
 is the `X-Origin-Verify` value: CloudFront adds it and the ALB rule checks it. Rotate it by tainting
 `module.secrets.random_password.origin_verify`, letting the ALB rule match old and new values while CloudFront moves
 to the new header, then dropping the old one. The execution role gets `ssm:GetParameters` on `/travalbee/prod/*`.
+**Second state exception: `COGNITO_CLIENT_SECRET`.** `aws_cognito_user_pool_client` with `generate_secret = true` keeps the
+generated client secret in Terraform state whatever else is done (same private, versioned, encrypted, TLS-only bucket), so
+Terraform writes it to `/travalbee/prod/COGNITO_CLIENT_SECRET` straight from that value: no manual step, and a replaced
+client updates the parameter. The Google OAuth client id and secret stay out of state (placeholder identity provider with
+`ignore_changes`, set by `scripts/set-google-idp.ps1`). `TURNSTILE_SECRET_KEY`, `GOOGLE_OAUTH_CLIENT_ID` and
+`GOOGLE_OAUTH_CLIENT_SECRET` are owner secrets (placeholder, then `scripts/set-aws-secrets.ps1`); `EMAIL_HASH_PEPPER` is
+generated write-only like `ITINERARY_SIGNING_SECRET` (it must not be rotated casually: it keys the deleted-account free-credit
+tombstones). The two Google values are left out of the ECS `secrets` map; only the script reads them.
 
 **Deploy role.** GitHub Actions assumes `travalbee-github-deploy` (OIDC, repository `RomaanR/travel-planner-v2`, branch
 `main` only). It can push to the `travalbee` ECR repository and register task definitions / update the `travalbee*`
 ECS service, and pass `travalbee-*` roles to ECS tasks. It has no Terraform or infrastructure permissions.
 
-Task definition, plain: `AWS_REGION` (us-east-2), `LLM_PROVIDER`, `BEDROCK_MODEL_ID` (optional), `EMAIL_FROM`, `SUPPORT_EMAIL_TO`,
+Task definition, plain: `COGNITO_REGION` (us-east-2), `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`
+(`auth.travalbee.com`), `AUTH_ALLOWED_HOSTS` (`travalbee.com,staging.travalbee.com`), `AWS_REGION` (us-east-2), `LLM_PROVIDER`, `BEDROCK_MODEL_ID` (optional), `EMAIL_FROM`, `SUPPORT_EMAIL_TO`,
 `NEXT_PUBLIC_APP_URL` (also needed at runtime), optional `DAILY_CAP_*`, `NEWS_DISABLED_SOURCES`.
 Already set by the image: `NODE_ENV`, `PORT`, `HOSTNAME`, `KEEP_ALIVE_TIMEOUT`, `NEXT_MANUAL_SIG_HANDLE`.
 Optional: `SHUTDOWN_GRACE_MS` (default 10000, see ECS), `BODY_GUARD_LIMIT` (bytes per request on paths that are not
@@ -306,6 +319,52 @@ transaction pooler on 6543 (fine). The task security group allows egress on both
 
 Values in an ECS `secrets` entry or `--env-file` must be unquoted (`KEY=value`): `docker --env-file` keeps
 double quotes as part of the value.
+
+### Cognito (sign-in; replaces Clerk)
+
+Design: `docs/COGNITO_MIGRATION_PLAN.md`. Terraform: `modules/cognito`, called twice from `envs/prod`.
+
+| Item | Production | Developer |
+|------|-----------|-----------|
+| Pool | `travalbee` (ESSENTIALS, email as username, MFA off, `deletion_protection` ACTIVE) | `travalbee-dev` |
+| Hosted domain | `auth.travalbee.com` (custom; ACM certificate in **us-east-1**, Route 53 alias A and AAAA, explicit CAA record for `auth`) | prefix domain `travalbee-dev-auth.auth.us-east-2.amazoncognito.com` |
+| Callbacks | `https://travalbee.com/api/auth/callback`, `https://staging.travalbee.com/api/auth/callback` | `http://localhost:3000/api/auth/callback` |
+| Email | SES identity `travalbee.com` (DEVELOPER mode), from `TravalBee <no-reply@travalbee.com>`, reply-to `support@travalbee.com` | same |
+
+- **App client:** confidential (secret), flows `ALLOW_USER_PASSWORD_AUTH` and `ALLOW_REFRESH_TOKEN_AUTH`, ID and access tokens 60
+  min, refresh 30 days, token revocation on, `prevent_user_existence_errors` ENABLED, OAuth code flow, scopes `openid email
+  profile`, identity provider `Google` only (**VERIFY** in staging that `InitiateAuth` works without `COGNITO` listed; if not,
+  add it in `modules/cognito/main.tf`).
+- **Pre sign-up Lambda** (`travalbee-cognito-presignup`, Node 22, arm64, no VPC, 10 s): links a first Google sign-in to a confirmed
+  native account with the same verified email, deletes an unconfirmed account with that email, refuses native sign-ups for a
+  Google-first email (`ACCOUNT_USES_GOOGLE`), refuses unverified Google emails and any unexpected account state. Logs the trigger
+  and outcome only, never an address. IAM: `ListUsers`, `AdminLinkProviderForUser`, `AdminDeleteUser` on the pool ARN (separate
+  `aws_iam_role_policy`, so there is no dependency cycle). Alarms `travalbee-cognito-presignup-errors` and `-throttles` (>= 1 in 5 min)
+  notify the alarms topic; the errors alarm also fires for the deliberate refusals (a Lambda that rejects a sign-up reports an error).
+- **SES additions** (`modules/ses-domain`): custom MAIL FROM `mail.travalbee.com` (MX `feedback-smtp.us-east-2.amazonses.com` and SPF
+  TXT; `USE_DEFAULT_VALUE` on MX failure), DMARC `_dmarc.travalbee.com` = `v=DMARC1; p=none;` (no report address; tighten after real
+  mail shows DKIM and SPF aligned), and alarms `travalbee-ses-bounce-rate` (>= 4%) and `travalbee-ses-complaint-rate` (>= 0.05%). The
+  Reputation metrics are account-wide per Region. The Resend records on `send.` are untouched. No DMARC record existed before.
+- **WAF:** `/api/auth/sign-up` 10 per 5 min per IP (priority 22) and `/api/auth/` 300 per 5 min (priority 25). `SizeRestrictions_QUERYSTRING`
+  stays on Count until Google sign-in is proven on staging, then set it back to Block (a later change).
+- **No CloudFront change.** The default and `/api/*` behaviours already forward cookies and pass `Set-Cookie`; check that `/news` carries none
+  (`curl -sI https://staging.travalbee.com/news`).
+
+**Owner steps, in order**
+
+1. Google Cloud: OAuth consent screen (External, In production), Web application OAuth client; authorized redirect URI
+   `https://auth.travalbee.com/oauth2/idpresponse` (and the dev prefix-domain URI printed by `set-google-idp.ps1 -Dev`).
+2. Cloudflare Turnstile: create the site; the secret is `TURNSTILE_SECRET_KEY`, the site key is a build argument.
+3. Put `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `TURNSTILE_SECRET_KEY` in `.env.local`; after the apply run
+   `scripts/set-aws-secrets.ps1` (dry run), then `-Apply`.
+4. Review the plan, then `terraform apply` in `infra/envs/prod`. The custom domain takes up to about 15 minutes; the parent zone's apex A
+   record must exist (it does). Check `aws sesv2 get-email-identity --region us-east-2 --email-identity travalbee.com` still shows DKIM
+   SUCCESS, and that the MAIL FROM status turns SUCCESS.
+5. `scripts/set-google-idp.ps1` (dry run), then `-Apply` (add `-Dev` for the localhost pool).
+6. Read the dev client secret into `.env.local` with `terraform output -raw cognito_dev_client_secret`.
+7. Sign up on the production pool first, then set `ADMIN_USER_ID` to that user's `sub`
+   (`aws cognito-idp admin-get-user`, then `scripts/set-aws-secrets.ps1 -Force`).
+8. The running service only picks up the new environment, secrets and IAM through a CI deploy or a manual `aws ecs update-service`.
 
 ### CI
 

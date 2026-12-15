@@ -5,6 +5,8 @@
 //   0   AWS IP reputation list           known bad sources (botnets, scanners)
 //   10  rate: /api/events                 backstop for floods; the app allows 60 a minute and drops the rest
 //   20  rate: /api/itinerary-stream       each call can cost a model generation
+//   22  rate: /api/auth/sign-up           creates accounts and sends a verification email
+//   25  rate: /api/auth/                  every other sign-in call (sign-in, codes, resets, session)
 //   30  rate: /api/support                sends an email
 //   40  rate: all paths                   per-IP ceiling for everything else
 //   50  AWS Known Bad Inputs              Log4j and similar exploit strings
@@ -49,6 +51,18 @@ variable "support_rate_limit" {
   default     = 10
 }
 
+variable "signup_rate_limit" {
+  description = "Requests per 5 minutes per IP to /api/auth/sign-up (each sends an email); 10 is WAF's minimum."
+  type        = number
+  default     = 10
+}
+
+variable "auth_rate_limit" {
+  description = "Requests per 5 minutes per IP to /api/auth/. The session check runs on every page load and shared IPs (offices, mobile carriers) add up, so this is far above the sign-up limit; the app has its own per-email limits."
+  type        = number
+  default     = 300
+}
+
 variable "events_rate_limit" {
   description = "Requests per 5 minutes per IP to /api/events (the docs suggest 300)."
   type        = number
@@ -66,6 +80,8 @@ locals {
   rate_rules = {
     events = { priority = 10, limit = var.events_rate_limit, path = "/api/events" }
     stream = { priority = 20, limit = var.stream_rate_limit, path = "/api/itinerary-stream" }
+    signup = { priority = 22, limit = var.signup_rate_limit, path = "/api/auth/sign-up" }
+    auth   = { priority = 25, limit = var.auth_rate_limit, path = "/api/auth/" }
     sup    = { priority = 30, limit = var.support_rate_limit, path = "/api/support" }
     all    = { priority = 40, limit = var.general_rate_limit, path = null }
   }
