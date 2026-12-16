@@ -125,7 +125,7 @@ export default function DeleteAccountDialog({ provider, onCancel, onDeleted }: P
         </div>
 
         <p className="font-sans text-sm text-ink-light leading-relaxed mb-6">
-          This permanently deletes your account, your saved journeys and your credits. This cannot be undone.
+          This permanently deletes your account and your saved journeys. Any unused trips, including Trip Pass trips, are forfeited. This cannot be undone.
         </p>
 
         <form onSubmit={onSubmit}>

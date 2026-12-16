@@ -3446,3 +3446,25 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 - **Icons:** every page downloaded `/favicon.png`, a 1254x1254 / 1.2 MB file. `layout.tsx` now links `/favicon-32.png` (2 KB), `/favicon-48.png` (4 KB) and `/favicon-192.png` (47 KB). The old large files stay in `public/` but are no longer referenced.
 - **Home video:** `LazyAutoplayVideo` (new) replaces the plain autoplay `<video>`. It attaches the source and starts playing only when within about one screen of the viewport (IntersectionObserver), so the 3.3 MB download no longer happens on page load. Verified in headless Chrome: 0 requests before scrolling, 1 request and playback after.
 - **Not done:** about 400 KB of unused JavaScript on the home page; re-run Lighthouse after deploy to measure. Note: the in-app browser pane does not deliver IntersectionObserver callbacks (even for `<body>`), so use headless Chrome to test scroll-triggered behaviour.
+
+---
+
+#### December 16, 2026 — Four-tier pricing: Free, Trip Pass, Monthly, Annual
+
+**Status:** built and unit-tested; not deployed, never run against a real database or Stripe. Checkout stays off (`CHECKOUT_ENABLED = false`). Replaces the Premium plan and every "credits" rule described above. Setup and owner test plan: [`docs/stripe-setup.md`](docs/stripe-setup.md). **Apply [`docs/sql/2026-12-pricing.sql`](docs/sql/2026-12-pricing.sql) BEFORE MERGING to `main`** (a merge deploys automatically).
+
+| Tier | Price | Trips | Max days |
+|------|-------|-------|----------|
+| Free | $0 | 1 per rolling 30 days | 3 |
+| Trip Pass | $4.99 once | 2, valid 12 months, passes stack | 7 |
+| Monthly | $6.99 a month | 3 per month | 7 |
+| Annual | $49.99 a year | 3 per month (never 36 up front) | 7 |
+
+- **Guests:** 1 trip of up to 3 days per 30 days per IP. A plain Redis key (keyed hash of the IP): claimed for 15 minutes, kept 30 days on success, deleted on failure. Redis down = 503.
+- **Rules:** `src/lib/plans.ts` (pure, client safe). Subscribers use the subscription, then a pass, and get no extra free trip. Others use the free trip for 3 days or fewer, then a pass; 4 to 7 days need a pass.
+- **Balances are derived, never stored** (`src/lib/entitlements.ts`): free from successful `CostLog` rows (`chargedTo` null or `free`), pass and subscription from `TripCharge` rows. `UserProfile.availableCredits` and `Invoice.creditsGrantedAt` are no longer used.
+- **Reserve, commit, release:** reserved in one transaction under `pg_advisory_xact_lock` before generating; committed on success; released on every failure path, SIGTERM included. An uncommitted charge frees itself after 15 minutes. A free trip is charged by its `CostLog` row and kept single by the one-generation-at-a-time Redis lock.
+- **Stripe:** inline `price_data` (no price ids). Trip Passes are `TripPass` rows keyed by PaymentIntent id, rebuilt from current Stripe state on purchase, refund and dispute events, in any order. Full refund or open/lost dispute revokes; a won dispute restores. A fully refunded current subscription invoice gives 0 subscription trips. Production ignores test-mode events while checkout is off.
+- **Subscription months** are computed when asked (no cron): a monthly period is one window, an annual one is cut monthly from its start. Plan trips also need a paid invoice for the current period; unpaid, `past_due` or refunded means 0, with no carry-over.
+- **Local test switch:** `NEXT_PUBLIC_CHECKOUT_TEST=true` (development builds and `sk_test_` keys only).
+

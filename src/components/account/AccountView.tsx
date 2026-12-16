@@ -2,17 +2,15 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import BackButton from "@/components/BackButton";
 import { DeleteAccountAction, SessionActions } from "@/components/account/AccountActions";
-import { creditsSummary, initialFromEmail, journeyCountText, planLabel, planRuleText, providerLabel } from "@/components/account/accountModel";
+import {
+  type BalanceStatus, balanceRows, initialFromEmail, journeyCountText, planLabel, providerLabel,
+} from "@/components/account/accountModel";
 
 export type AccountViewProps = {
   userId: string;
   email: string | null;
   provider: string | null;
-  isPremium: boolean;
-  remaining: number;
-  /** Generations per period for the current plan (free window or paid billing period). */
-  perPeriod: number;
-  maxDays: number;
+  balances: BalanceStatus;
   journeyCount: number;
 };
 
@@ -48,7 +46,7 @@ function Section({ index, kicker, title, tone = "ink", children }: {
   );
 }
 
-export default function AccountView({ userId, email, provider, isPremium, remaining, perPeriod, maxDays, journeyCount }: AccountViewProps) {
+export default function AccountView({ userId, email, provider, balances, journeyCount }: AccountViewProps) {
   return (
     <div className="max-w-4xl mx-auto px-6 md:px-8 pt-28 pb-20">
       <header className="mb-12 motion-safe:animate-fade-in-up [animation-fill-mode:both]">
@@ -72,15 +70,20 @@ export default function AccountView({ userId, email, provider, isPremium, remain
         </div>
       </Section>
 
-      <Section index={2} kicker="Plan and credits" title={`${planLabel(isPremium)} plan`}>
-        <p className="font-serif italic text-4xl text-ink leading-tight mb-2">{creditsSummary(remaining, perPeriod)}</p>
-        <p className="font-sans text-sm text-ink-light leading-relaxed mb-6 max-w-md">{planRuleText(isPremium, perPeriod, maxDays)}</p>
+      <Section index={2} kicker="Plan and trips" title={planLabel(balances.plan)}>
+        <ul className="space-y-5 mb-4">
+          {balanceRows(balances).map((row) => (
+            <li key={row.label}>
+              <p className="micro-copy text-ink-light mb-1">{row.label}</p>
+              <p className="font-serif italic text-4xl text-ink leading-tight">{row.value}</p>
+              <p className="font-sans text-sm text-ink-light leading-relaxed max-w-md">{row.note}</p>
+            </li>
+          ))}
+        </ul>
+        <p className="font-sans text-sm text-ink-light leading-relaxed mb-6 max-w-md">Trips of up to {balances.maxDays} days.</p>
         <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
-          {isPremium ? (
-            <a href="/api/stripe/portal" className={LINK}>Manage billing &rarr;</a>
-          ) : (
-            <Link href="/pricing" className={LINK}>See plans &rarr;</Link>
-          )}
+          {balances.isPremium && <a href="/api/stripe/portal" className={LINK}>Manage billing &rarr;</a>}
+          <Link href="/pricing" className={LINK}>See plans &rarr;</Link>
           <Link href="/dashboard" className={LINK}>Open dashboard &rarr;</Link>
         </div>
       </Section>
@@ -99,7 +102,7 @@ export default function AccountView({ userId, email, provider, isPremium, remain
 
       <Section index={5} kicker="Danger zone" title="Delete account" tone="danger">
         <p className="font-sans text-sm text-ink-light leading-relaxed mb-6 max-w-md">
-          This permanently deletes your account, your saved journeys and your credits. It cannot be undone. An active subscription is cancelled with it.
+          This permanently deletes your account and your saved journeys. It cannot be undone. An active subscription is cancelled with it, and any unused Trip Pass trips are forfeited.
         </p>
         <DeleteAccountAction userId={userId} provider={provider} />
       </Section>

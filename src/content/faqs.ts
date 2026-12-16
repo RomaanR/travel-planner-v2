@@ -22,7 +22,7 @@ export const FAQS: FaqSection[] = [
       },
       {
         q: "What destinations are supported?",
-        a: "Any destination in the world. The curation engine reasons about geography, neighbourhood coherence, and real place data, so it works equally well for Tokyo, Tangier, or Tbilisi. We currently support itineraries of 1–5 days.",
+        a: "Any destination in the world. The curation engine reasons about geography, neighbourhood coherence, and real place data, so it works equally well for Tokyo, Tangier, or Tbilisi. Itineraries run up to 3 days on the free trip, and up to 7 days with a Trip Pass or a subscription.",
       },
       {
         q: "Can I customise the itinerary after it's generated?",
@@ -68,19 +68,19 @@ export const FAQS: FaqSection[] = [
     items: [
       {
         q: "Is there a free tier?",
-        a: "Yes. The free tier includes <strong>5 itineraries per month</strong>, trips of up to 3 days, Basic PDF Export, and Standard Transit Modes. No credit card required. Sign up to save itineraries to your archive.",
+        a: "Yes. You get <strong>1 trip every 30 days</strong>, of up to 3 days, with PDF export. No credit card required. Sign up to save itineraries to your archive.",
       },
       {
-        q: "What does the paid plan include?",
-        a: "The <strong>Premium plan</strong> gives you 10 itinerary generations per month, trips of up to 14 days, Advanced Transit modes (Car &amp; Regional), and a Dedicated Concierge for personalised travel enquiries. Credits reset on your monthly billing date.",
+        q: "What do the paid plans include?",
+        a: "A <strong>Trip Pass</strong> ($4.99, one payment) gives you 2 trips, valid for 12 months. <strong>Monthly</strong> ($6.99 a month) and <strong>Annual</strong> ($49.99 a year) give you 3 trips every month. All of them allow trips of up to 7 days. Unused monthly trips do not roll over.",
       },
       {
         q: "Can I cancel my subscription?",
-        a: "Yes, at any time from your account settings. You keep access until the end of your current billing period. No penalties, no questions asked.",
+        a: "Yes, at any time from your account settings. Monthly and annual plans keep their access until the end of the period you have paid for, and are not prorated. A Trip Pass does not renew.",
       },
       {
         q: "What is your refund policy?",
-        a: "We offer a 7-day satisfaction guarantee on all paid plans. If you're not happy for any reason within 7 days of your first charge, email us and we'll issue a full refund. Full details are in our Refund Policy.",
+        a: "We offer a 7-day satisfaction guarantee on all paid plans, including the Trip Pass. If you're not happy for any reason within 7 days of your first charge, email us and we'll issue a full refund. Full details are in our Refund Policy.",
       },
       {
         q: "How do I delete my account and data?",

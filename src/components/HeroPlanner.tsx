@@ -13,7 +13,7 @@ import type { PlannerDraft } from "./HeroDossier";
 // Same loader options as the planner form — @react-google-maps/api allows one
 // set of options per page load.
 const LIBRARIES: ("places")[] = ["places"];
-// The hero offers the free-tier length; Premium members can extend on the planner.
+// The hero offers the free-tier length; paid plans can extend on the planner.
 const MAX_DAYS = 3;
 // Load Google's script after first paint (or sooner on first interaction).
 const IDLE_LOAD_MS = 3000;

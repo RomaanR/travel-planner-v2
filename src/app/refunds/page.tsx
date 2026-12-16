@@ -31,8 +31,8 @@ export default function RefundPolicyPage() {
             </p>
 
             <p>
-              This Refund Policy applies to all paid subscriptions and one-time
-              purchases made through TravalBee (&quot;we&quot;,
+              This Refund Policy applies to all paid subscriptions (Monthly and
+              Annual) and one-time purchases (the Trip Pass) made through TravalBee (&quot;we&quot;,
               &quot;us&quot;, or &quot;our&quot;). We want you to feel
               confident purchasing: if something is not right, we will
               make it right.
@@ -58,7 +58,7 @@ export default function RefundPolicyPage() {
                 2. Free Tier
               </h2>
               <p>
-                Your first itinerary curation is provided free of charge. No
+                One itinerary every 30 days is provided free of charge. No
                 payment information is required and no charges apply. There is
                 nothing to refund for free-tier usage.
               </p>
@@ -66,17 +66,19 @@ export default function RefundPolicyPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                3. Paid Subscriptions
+                3. Subscriptions and Trip Passes
               </h2>
               <p className="mb-3">
-                If you upgrade to a paid plan, the following applies:
+                If you buy a Monthly or Annual plan or a Trip Pass, the following
+                applies:
               </p>
               <ul className="list-disc pl-5 space-y-3">
                 <li>
                   <strong className="text-ink">7-day satisfaction guarantee:</strong>{" "}
                   If you are not satisfied with the service for any reason
                   within 7 days of your first paid charge, contact us and we
-                  will issue a full refund, no questions asked.
+                  will issue a full refund, no questions asked. This covers the
+                  Monthly plan, the Annual plan and the Trip Pass.
                 </li>
                 <li>
                   <strong className="text-ink">After 7 days:</strong>{" "}
@@ -86,13 +88,25 @@ export default function RefundPolicyPage() {
                   outage or generation error that was not resolved).
                 </li>
                 <li>
+                  <strong className="text-ink">Trip Pass:</strong>{" "}
+                  A Trip Pass is a single payment for 2 trips, valid for 12
+                  months. It does not renew. A full refund of a pass removes its
+                  unused trips. A partial refund does not.
+                </li>
+                <li>
+                  <strong className="text-ink">Annual plan:</strong>{" "}
+                  The Annual plan is charged once a year and gives 3 trips each
+                  month. A full refund of the yearly charge removes the
+                  remaining trips of that year.
+                </li>
+                <li>
                   <strong className="text-ink">Cancellations:</strong>{" "}
                   You may cancel your subscription at any time from your
                   account settings. Cancellation stops future charges
                   immediately. You will retain access to paid features until
-                  the end of your current billing period. We do not prorate
-                  or refund partial billing periods unless required by
-                  applicable law.
+                  the end of your current billing period (the month, or the year
+                  on the Annual plan). We do not prorate or refund partial
+                  billing periods unless required by applicable law.
                 </li>
               </ul>
             </section>

@@ -17,9 +17,17 @@ const server = {
   released: 0,
   persisted: [],
   llm: null, // (params) => modelStream
-  resetUsed: 0,
+  guestClaimed: false, // the guest's 30-day claim is held
+  guestClaims: 0,
+  guestConfirmed: 0,
+  guestReleased: 0,
+  claimThrows: false,
+  lockThrows: false,
   premium: false,
-  refunds: 0,
+  balances: null, // overrides what getCreditStatus answers
+  reservation: null, // overrides what reserveTrip answers
+  commits: [],
+  releases: [],
   recorded: 0,
   costLogs: [],
   inComplete: false,
@@ -35,6 +43,7 @@ const server = {
   createThrows: false,
   createNull: false,
   completeThrowsSync: false,
+  completeRejects: false, // the store write of the finished itinerary fails
 };
 
 globalThis.__qa = {
@@ -70,19 +79,32 @@ globalThis.__qa = {
     },
     "@/lib/ratelimit": {
       ratelimit: { limit: async () => ({ success: server.limitOk }) },
-      anonymousItineraryRatelimit: { limit: async () => ({ success: server.limitOk }), resetUsedTokens: async () => { server.resetUsed++; } },
-      acquireGenerationLock: async () => { if (server.lockHeld) return false; server.lockHeld = true; return true; },
+      claimGuestTrip: async () => {
+        if (server.claimThrows) throw new Error("redis down");
+        if (!server.limitOk || server.guestClaimed) return false;
+        server.guestClaimed = true; server.guestClaims++; return true;
+      },
+      confirmGuestTrip: async () => { server.guestConfirmed++; },
+      releaseGuestTrip: async () => { server.guestClaimed = false; server.guestReleased++; },
+      acquireGenerationLock: async () => { if (server.lockThrows) throw new Error("redis down"); if (server.lockHeld) return false; server.lockHeld = true; return true; },
       releaseGenerationLock: async () => { if (server.releaseDelayMs) await wait(server.releaseDelayMs); server.lockHeld = false; server.released++; },
       getClientIp: () => server.ip,
+      isGenerationRunning: async () => server.lockHeld,
       withinDailyBudget: async () => { server.budgetCalls++; return server.budgetOk; },
       DAILY_CAPS: { generations: 300 },
     },
     "@/lib/credits": {
-      FREE_MAX_DAYS: 14, FREE_MONTHLY_GENERATIONS: 3, PREMIUM_MONTHLY_CREDITS: 30,
-      getCreditStatus: async () => (server.premium ? { isPremium: true, remaining: 5 } : null),
-      recordFreeGeneration: async () => {}, recordPremiumGeneration: async () => { server.recorded++; },
-      refundPremiumCredit: async () => { server.refunds++; },
-      reservePremiumCredit: async () => { server.reserveCalls++; if (server.reserveThrows) throw new Error("redis down"); return true; },
+      getCreditStatus: async () => server.balances ?? (server.premium
+        ? { isPremium: true, free: 0, subscription: 3, pass: 0, refreshesAt: null }
+        : { isPremium: false, free: 1, subscription: 0, pass: 0, refreshesAt: null }),
+      reserveTrip: async (userId, email, requestId, days) => {
+        server.reserveCalls++;
+        if (server.reserveThrows) throw new Error("db down");
+        return server.reservation ?? { ok: true, source: server.premium ? "subscription" : "free" };
+      },
+      commitTrip: async (userId, requestId) => { server.commits.push(requestId); },
+      releaseTrip: async (userId, requestId) => { server.releases.push(requestId); },
+      recordGeneration: async () => { server.recorded++; },
     },
     "@/lib/saveToken": { createSaveToken: () => "signed-token" },
     "@/lib/generationStore": {
@@ -94,6 +116,7 @@ globalThis.__qa = {
         addDay: async (d) => { server.persisted.push(["addDay", d.day]); },
         complete: () => {
           if (server.completeThrowsSync) throw new Error("late failure after the success claim"); // a throw, not a rejection: persist() cannot catch it
+          if (server.completeRejects) return Promise.reject(new Error("redis set failed"));
           return (async () => { server.inComplete = true; if (server.completeDelayMs) await wait(server.completeDelayMs); server.persisted.push(["complete"]); })();
         },
         fail: async (m) => { if (server.failDelayMs) await wait(server.failDelayMs); server.persisted.push(["fail", m]); },
@@ -292,9 +315,14 @@ describe("client: useStreamingItinerary event handling", () => {
     assert.equal(render().signInRequired, true);
 
     resetClient();
+    mockFetch({ stream: () => new Response(JSON.stringify({ error: "upgrade_required", message: "Longer trips need a pass." }), { status: 403 }) });
+    assert.equal(await render().generateItinerary(REQ), null);
+    assert.deepEqual(render().paywalled, { error: "upgrade_required", message: "Longer trips need a pass." });
+
+    resetClient();
     mockFetch({ stream: () => new Response("{}", { status: 403 }) });
     assert.equal(await render().generateItinerary(REQ), null);
-    assert.equal(render().paywalled, true);
+    assert.deepEqual(render().paywalled, { error: "no_credits", message: "You have no trips left." });
   });
 
   test("abort() mid-stream: no state change afterwards, fetch signal aborted, no timers left", async () => {
@@ -377,11 +405,13 @@ async function readEvents(res) {
 }
 
 function resetServer() {
-  server.userId = null; server.lockHeld = false; server.released = 0; server.persisted = []; server.resetUsed = 0;
-  server.premium = false; server.refunds = 0; server.recorded = 0; server.costLogs = [];
+  server.userId = null; server.lockHeld = false; server.released = 0; server.persisted = [];
+  server.guestClaimed = false; server.guestClaims = 0; server.guestConfirmed = 0; server.guestReleased = 0;
+  server.claimThrows = false; server.lockThrows = false; server.balances = null; server.reservation = null;
+  server.premium = false; server.commits = []; server.releases = []; server.recorded = 0; server.costLogs = [];
   server.inComplete = false; server.completeDelayMs = 0; server.releaseDelayMs = 0; server.failDelayMs = 0;
   server.limitOk = true; server.budgetOk = true; server.budgetCalls = 0; server.reserveCalls = 0; server.reserveThrows = false;
-  server.createThrows = false; server.createNull = false; server.completeThrowsSync = false;
+  server.createThrows = false; server.createNull = false; server.completeThrowsSync = false; server.completeRejects = false;
 }
 
 describe("server: itinerary-stream emits start + pings and always cleans the heartbeat", () => {
@@ -433,7 +463,8 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
     assert.doesNotMatch(err.message, /AccessDenied|arn:aws/, "vendor error text must not reach the browser");
     assert.equal(activeIntervals.size, 0, "heartbeat interval leaked after error");
     assert.equal(server.lockHeld, false);
-    assert.equal(server.resetUsed, 1, "guest daily trip handed back after our failure");
+    assert.equal(server.guestReleased, 1, "guest trip handed back after our failure");
+    assert.equal(server.guestConfirmed, 0);
     // The failure is logged as exactly one structured JSON line with the stack.
     const lines = logged.filter((l) => typeof l === "string" && l.startsWith("{"));
     assert.ok(lines.some((l) => JSON.parse(l).where === "itinerary-stream"));
@@ -479,7 +510,7 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
     assert.equal(events.at(-1).type, "error");
     assert.ok(server.persisted.some((p) => p[0] === "fail"), "generation marked failed in the store");
     assert.equal(server.lockHeld, false);
-    assert.equal(server.resetUsed, 1, "guest daily trip handed back");
+    assert.equal(server.guestReleased, 1, "guest trip handed back");
     const persistedBefore = server.persisted.length;
     assert.equal(server.released, 1, "lock released by the cleanup");
     server.lockHeld = true; // the same guest starts a newer generation in the meantime
@@ -487,7 +518,8 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
     await drainBackground(2000);
     assert.equal(server.released, 1, "the late finally block must not release the lock a second time");
     assert.equal(server.lockHeld, true, "and so must not delete the newer generation's lock");
-    assert.equal(server.resetUsed, 1);
+    assert.equal(server.guestReleased, 1);
+    assert.equal(server.guestConfirmed, 0);
     assert.ok(!server.persisted.slice(persistedBefore).some((p) => p[0] === "fail"), "no second fail");
     assert.ok(!server.persisted.some((p) => p[0] === "complete"), "a late model completion must not persist 'complete' after the cleanup failed the generation");
     assert.deepEqual(server.costLogs.map((c) => c.success), [false], "exactly one CostLog row, the failure");
@@ -506,38 +538,53 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
     assert.ok(server.persisted.some((p) => p[0] === "fail"), "the cleanup returned before the failed record was written");
     assert.equal(server.released, 1, "the cleanup returned before the lock was released");
     assert.equal(server.lockHeld, false);
-    assert.equal(server.resetUsed, 1, "guest trip handed back before the cleanup returned");
+    assert.equal(server.guestReleased, 1, "guest trip handed back before the cleanup returned");
     release();
     await readEvents(res);
     await drainBackground(2000);
     assert.equal(server.released, 1);
   });
 
-  describe("premium credit (userId set, premium): refunded exactly once on failure, never on success", () => {
+  describe("subscription trip (userId set, premium): released exactly once on failure, committed on success", () => {
     const premiumUser = () => { resetServer(); server.userId = "user_1"; server.premium = true; };
 
-    test("success: no refund, credit recorded once, one successful CostLog", async () => {
+    test("success: committed once, never released, one successful CostLog charged to the subscription", async () => {
       premiumUser();
       server.llm = () => modelStream(modelJson);
       const events = await readEvents(await post());
       await drainBackground(2000);
       assert.equal(events.at(-1).type, "done");
-      assert.equal(server.refunds, 0);
+      assert.equal(server.releases.length, 0);
+      assert.equal(server.commits.length, 1);
       assert.equal(server.recorded, 1);
-      assert.deepEqual(server.costLogs.map((c) => c.success), [true]);
+      assert.deepEqual(server.costLogs.map((c) => [c.success, c.chargedTo]), [[true, "subscription"]]);
     });
 
-    test("model failure: refunded once, not recorded, one failed CostLog", async () => {
+    test("model failure: released once, not committed or recorded, one failed CostLog with no charge", async () => {
       premiumUser();
       server.llm = () => { throw new Error("boom"); };
       const origErr = console.error; console.error = () => {};
       try { await readEvents(await post()); await drainBackground(2000); } finally { console.error = origErr; }
-      assert.equal(server.refunds, 1);
+      assert.equal(server.releases.length, 1);
+      assert.equal(server.commits.length, 0);
       assert.equal(server.recorded, 0);
-      assert.deepEqual(server.costLogs.map((c) => [c.success, c.errorType]), [[false, "generation_error"]]);
+      assert.deepEqual(server.costLogs.map((c) => [c.success, c.errorType, c.chargedTo]), [[false, "generation_error", null]]);
     });
 
-    test("drain timeout: refunded once; the model finishing later does not complete, record or refund again", async () => {
+    test("max_tokens and a short itinerary release the trip too", async () => {
+      for (const make of [
+        () => modelStream(modelJson, { stop: "max_tokens" }),
+        () => modelStream(JSON.stringify({ destination: "Lisbon", editorial: "x", days: [] })),
+      ]) {
+        premiumUser();
+        server.llm = make;
+        const origErr = console.error; console.error = () => {};
+        try { assert.equal((await readEvents(await post())).at(-1).type, "error"); await drainBackground(2000); } finally { console.error = origErr; }
+        assert.deepEqual([server.releases.length, server.commits.length], [1, 0]);
+      }
+    });
+
+    test("drain timeout: released once; the model finishing later does not complete, commit or release again", async () => {
       premiumUser();
       let release;
       const gate = new Promise((r) => { release = r; });
@@ -551,13 +598,14 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
         release();
         await drainBackground(2000);
       } finally { console.error = origErr; }
-      assert.equal(server.refunds, 1);
+      assert.equal(server.releases.length, 1);
+      assert.equal(server.commits.length, 0);
       assert.equal(server.recorded, 0);
       assert.ok(!server.persisted.some((p) => p[0] === "complete"));
       assert.deepEqual(server.costLogs.map((c) => [c.success, c.errorType]), [[false, "shutdown"]]);
     });
 
-    test("drain timeout, then the model FAILS late: refunded once in total, one failed CostLog, no second fail event (QA round 3)", async () => {
+    test("drain timeout, then the model FAILS late: released once in total, one failed CostLog, no second fail event (QA round 3)", async () => {
       premiumUser();
       let rejectGate;
       const gate = new Promise((_, rej) => { rejectGate = rej; });
@@ -574,11 +622,11 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
         await drainBackground(2000);
         assert.equal(server.persisted.filter((p) => p[0] === "fail").length, failsBefore, "no second fail write");
       } finally { console.error = origErr; }
-      assert.equal(server.refunds, 1, "refunded exactly once, not again by the late failure");
+      assert.equal(server.releases.length, 1, "released exactly once, not again by the late failure");
       assert.deepEqual(server.costLogs.map((c) => [c.success, c.errorType]), [[false, "shutdown"]]);
     });
 
-    test("cleanup that fires while the success path is persisting does not refund the completed generation", async () => {
+    test("cleanup that fires while the success path is persisting does not release the completed generation", async () => {
       premiumUser();
       server.llm = () => modelStream(modelJson);
       server.completeDelayMs = 60; // the cleanup will land while writer.complete is awaiting
@@ -594,7 +642,8 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
         await reading;
         await drainBackground(2000);
         assert.equal(events.at(-1).type, "done");
-        assert.equal(server.refunds, 0, "a completed generation must not be refunded");
+        assert.equal(server.releases.length, 0, "a completed generation must not be released");
+        assert.equal(server.commits.length, 1);
         assert.equal(server.recorded, 1);
         assert.ok(server.persisted.some((p) => p[0] === "complete"));
         assert.ok(!server.persisted.some((p) => p[0] === "fail"));
@@ -604,6 +653,7 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
 
   test("a second concurrent request for the same identity gets 409 and does not start a heartbeat", async () => {
     resetServer();
+    server.userId = "user_1";
     let release;
     const gate = new Promise((r) => { release = r; });
     server.llm = () => modelStream(modelJson, { gate });
@@ -629,7 +679,7 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
   });
 
   describe("requests that are turned away never use up the day's generation budget (round 4)", () => {
-    test("guest over the daily limit (401), user over the hourly limit (429) and a second request (409) do not touch the budget", async () => {
+    test("guest over the 30-day limit (401), user over the hourly limit (429) and a second request (409) do not touch the budget", async () => {
       resetServer();
       server.limitOk = false;
       assert.equal((await post()).status, 401);
@@ -639,6 +689,7 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
       resetServer();
       server.lockHeld = true; // someone else's generation is running
       assert.equal((await post()).status, 409);
+      assert.equal(server.guestReleased, 1, "the guest's claim is given back when the lock is taken");
       assert.equal(server.budgetCalls, 0);
       assert.equal(server.lockHeld, true, "the other generation's lock is untouched");
     });
@@ -655,16 +706,16 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
       assert.equal(res.status, 503);
       assert.equal(server.lockHeld, false, "lock released");
       assert.equal(server.released, 1);
-      assert.equal(server.resetUsed, 1, "the guest's daily trip is handed back");
+      assert.equal(server.guestReleased, 1, "the guest's trip is handed back");
       assert.equal(activeIntervals.size, 0);
     });
 
-    test("a premium user refused for capacity never reserves a credit", async () => {
+    test("a subscriber refused for capacity never reserves a trip", async () => {
       resetServer();
       server.userId = "user_1"; server.premium = true; server.budgetOk = false;
       assert.equal((await post()).status, 503);
       assert.equal(server.reserveCalls, 0);
-      assert.equal(server.refunds, 0);
+      assert.equal(server.releases.length, 0);
       assert.equal(server.lockHeld, false);
     });
   });
@@ -681,43 +732,47 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
       assert.match((await res.json()).error, /try again/i);
       assert.equal(server.released, 1);
       assert.equal(server.lockHeld, false);
-      assert.equal(server.resetUsed, 1);
+      assert.equal(server.guestReleased, 1);
       assert.equal(server.costLogs.length, 0, "nothing was generated, so nothing is logged as a charge");
       assert.equal(activeIntervals.size, 0);
     });
 
-    test("createGeneration throws for a premium user: the reserved credit is refunded once", async () => {
+    test("createGeneration throws for a subscriber: the reserved trip is released once", async () => {
       resetServer();
       server.userId = "user_1"; server.premium = true; server.createThrows = true;
       const res = await quiet(() => post());
       assert.equal(res.status, 503);
       assert.equal(server.reserveCalls, 1);
-      assert.equal(server.refunds, 1, "credit reserved before the failure must be refunded");
+      assert.equal(server.releases.length, 1, "a trip reserved before the failure must be released");
       assert.equal(server.released, 1);
-      assert.equal(server.resetUsed, 0, "a signed-in user has no guest trip to restore");
+      assert.equal(server.guestReleased, 0, "a signed-in user has no guest trip to restore");
     });
 
-    test("reservePremiumCredit throws: lock released, nothing refunded (nothing was reserved), 503", async () => {
+    test("reserveTrip throws: lock released, nothing to release (nothing was reserved), 503", async () => {
       resetServer();
       server.userId = "user_1"; server.premium = true; server.reserveThrows = true;
       const res = await quiet(() => post());
       assert.equal(res.status, 503);
-      assert.equal(server.refunds, 0);
+      assert.equal(server.releases.length, 0);
       assert.equal(server.released, 1);
       assert.equal(server.lockHeld, false);
     });
 
-    test("losing the requestId race: 202 attach, lock and credit given back, but the guest's trip stays spent (it belongs to the winner)", async () => {
+    test("losing the requestId race: 202 attach, lock and trip given back, but the guest's trip stays spent (it belongs to the winner)", async () => {
       resetServer();
       server.createNull = true;
       const res = await post();
       assert.equal(res.status, 202);
       assert.equal(server.released, 1);
-      assert.equal(server.resetUsed, 0);
+      assert.equal(server.guestReleased, 0);
+      resetServer();
+      server.createNull = true; server.userId = "user_1"; server.premium = true;
+      assert.equal((await post()).status, 202);
+      assert.equal(server.releases.length, 1);
     });
   });
 
-  test("a throw after the success claim is logged as a warning, not swallowed, and does not refund or fail the generation", async () => {
+  test("a throw after the success claim is logged as a warning, not swallowed, and does not release or fail the generation", async () => {
     resetServer();
     server.userId = "user_1"; server.premium = true; server.completeThrowsSync = true;
     server.llm = () => modelStream(modelJson);
@@ -731,6 +786,197 @@ describe("server: itinerary-stream emits start + pings and always cleans the hea
     assert.equal(late.length, 1);
     assert.equal(late[0].level, "warn");
     assert.match(late[0].error.msg, /late failure/);
-    assert.equal(server.refunds, 0, "a settled generation is never refunded by the late path");
+    assert.equal(server.releases.length, 0, "a settled generation is never released by the late path");
+  });
+});
+
+describe("server: plans and guests", () => {
+  const quiet = async (run) => { const e = console.error; console.error = () => {}; try { return await run(); } finally { console.error = e; } };
+  const run = async (over) => { const res = await post(body(over)); if (res.status === 200) await readEvents(res); await drainBackground(2000); return res; };
+
+  test("a guest's successful trip is confirmed for 30 days, never released, and logged with no charge", async () => {
+    resetServer();
+    server.llm = () => modelStream(modelJson);
+    await run();
+    assert.deepEqual([server.guestClaims, server.guestConfirmed, server.guestReleased], [1, 1, 0]);
+    assert.deepEqual([server.reserveCalls, server.commits.length], [0, 0]);
+    assert.deepEqual(server.costLogs.map((c) => [c.userId, c.chargedTo]), [[null, null]]);
+  });
+
+  test("a second guest trip is a 401 that says 30 days", async () => {
+    resetServer();
+    server.guestClaimed = true;
+    const res = await post();
+    assert.equal(res.status, 401);
+    const answer = await res.json();
+    assert.equal(answer.error, "sign_in_required");
+    assert.match(answer.message, /last 30 days/);
+  });
+
+  test("Redis failing on the claim or the lock is a 503, and nothing is generated (fail closed)", async () => {
+    resetServer();
+    server.claimThrows = true;
+    server.llm = () => assert.fail("must not generate");
+    assert.equal((await quiet(() => post())).status, 503);
+    assert.equal(server.released, 0);
+    resetServer();
+    server.lockThrows = true;
+    assert.equal((await quiet(() => post())).status, 503);
+    assert.equal(server.guestReleased, 1);
+  });
+
+  test("a free user's trip reserves nothing that needs committing, and is charged to free", async () => {
+    resetServer();
+    server.userId = "user_1";
+    server.llm = () => modelStream(modelJson);
+    await run();
+    assert.deepEqual([server.reserveCalls, server.commits.length, server.releases.length, server.recorded], [1, 0, 0, 1]);
+    assert.deepEqual(server.costLogs.map((c) => c.chargedTo), ["free"]);
+  });
+
+  test("8 days is a 400; a guest or a free user asking for 4 days is a 403 upgrade_required", async () => {
+    resetServer();
+    server.userId = "user_1"; server.premium = true;
+    assert.equal((await post(body({ duration: 8 }))).status, 400);
+    for (const userId of [null, "user_1"]) {
+      resetServer();
+      server.userId = userId;
+      const res = await post(body({ duration: 4 }));
+      assert.equal(res.status, 403);
+      const answer = await res.json();
+      assert.equal(answer.error, "upgrade_required");
+      assert.match(answer.message, /longer than 3 days/i);
+      assert.deepEqual([server.guestClaims, server.reserveCalls, server.released], [0, 0, 0]);
+    }
+  });
+
+  test("no trips left: 403 no_credits naming the next refresh date, nothing spent", async () => {
+    resetServer();
+    server.userId = "user_1";
+    server.balances = { isPremium: false, free: 0, subscription: 0, pass: 0, refreshesAt: new Date("2027-07-04T00:00:00Z") };
+    const res = await post();
+    assert.equal(res.status, 403);
+    const answer = await res.json();
+    assert.equal(answer.error, "no_credits");
+    assert.match(answer.message, /4 July 2027/);
+    assert.equal(server.reserveCalls, 0);
+  });
+
+  test("a balance lost between the check and the reservation is refused and the lock given back", async () => {
+    resetServer();
+    server.userId = "user_1"; server.premium = true;
+    server.reservation = { ok: false, reason: "no_credits", balances: { isPremium: true, refreshesAt: null } };
+    server.llm = () => assert.fail("must not generate");
+    const res = await post();
+    assert.equal(res.status, 403);
+    assert.deepEqual([server.released, server.releases.length, server.persisted.length], [1, 0, 0]);
+  });
+
+  test("a requestId that already holds a charge is a 409 asking to start again, and the charge is left alone", async () => {
+    resetServer();
+    server.userId = "user_1"; server.premium = true;
+    server.reservation = { ok: false, reason: "duplicate" };
+    server.llm = () => assert.fail("must not generate");
+    const res = await post();
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /start again/i);
+    assert.deepEqual([server.released, server.releases.length], [1, 0]);
+  });
+});
+
+describe("server: a finished itinerary that could not be stored", () => {
+  /** Runs one generation whose client may leave before it finishes. */
+  async function generate({ leave }) {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    server.llm = () => modelStream(modelJson, { gate });
+    const res = await post();
+    let events = [];
+    if (leave) {
+      const reader = res.body.getReader();
+      await reader.read();
+      await reader.cancel();
+      release();
+    } else {
+      release();
+      events = await readEvents(res);
+    }
+    const { error, warn } = console;
+    console.error = console.warn = () => {};
+    try { await drainBackground(3000); } finally { Object.assign(console, { error, warn }); }
+    return events;
+  }
+
+  for (const [who, userId] of [["subscriber", "user_1"], ["guest", null]]) {
+    test(`${who} who has left: the trip is released and the generation logged as failed`, async () => {
+      resetServer();
+      server.userId = userId; server.premium = !!userId; server.completeRejects = true;
+      await generate({ leave: true });
+      assert.deepEqual(server.costLogs.map((c) => [c.success, c.errorType, c.chargedTo]), [[false, "store_failed", null]]);
+      assert.deepEqual([server.commits.length, server.recorded, server.guestConfirmed], [0, 0, 0]);
+      assert.deepEqual([server.releases.length, server.guestReleased], userId ? [1, 0] : [0, 1]);
+      assert.ok(server.persisted.some((p) => p[0] === "fail"), "a later poll reports the failure");
+      assert.equal(server.lockHeld, false);
+    });
+  }
+
+  test("client still attached: it received the itinerary, so the trip is used", async () => {
+    resetServer();
+    server.userId = "user_1"; server.premium = true; server.completeRejects = true;
+    const events = await generate({ leave: false });
+    assert.equal(events.at(-1).type, "done");
+    assert.deepEqual([server.commits.length, server.releases.length], [1, 0]);
+    assert.deepEqual(server.costLogs.map((c) => c.success), [true]);
+  });
+
+  test("client gone but stored: it can be fetched, so the trip is used", async () => {
+    resetServer();
+    server.userId = "user_1"; server.premium = true;
+    await generate({ leave: true });
+    assert.deepEqual([server.commits.length, server.releases.length], [1, 0]);
+    assert.deepEqual(server.costLogs.map((c) => c.success), [true]);
+  });
+});
+
+describe("server: asking again while the trip is being prepared", () => {
+  test("a guest gets 409, not 'sign in', and keeps the one claim", async () => {
+    resetServer();
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    server.llm = () => modelStream(modelJson, { gate });
+    const first = await post();
+    try {
+      const second = await post();
+      assert.equal(second.status, 409);
+      assert.match((await second.json()).error, /already being prepared/);
+      assert.deepEqual([server.guestClaims, server.guestReleased], [1, 0]);
+    } finally {
+      release(); // or a failed assertion would leave the generation, and the run, hanging
+      await readEvents(first);
+      await drainBackground(2000);
+    }
+    assert.equal((await post()).status, 401, "once it has finished, the 30-day limit answers");
+  });
+
+  test("a signed-in user whose last trip is in flight gets 409, not 'no trips left'", async () => {
+    resetServer();
+    server.userId = "user_1";
+    server.balances = { isPremium: false, free: 0, subscription: 0, pass: 0, refreshesAt: null };
+    server.lockHeld = true;
+    assert.equal((await post()).status, 409);
+    server.lockHeld = false;
+    assert.equal((await post()).status, 403);
+    assert.equal(server.reserveCalls, 0);
+  });
+
+  test("an unpaid renewal is refused with the payment message, not 'used all your trips'", async () => {
+    resetServer();
+    server.userId = "user_1";
+    server.balances = { isPremium: true, free: 0, subscription: 0, pass: 0, refreshesAt: null, paymentPending: true };
+    const res = await post();
+    assert.equal(res.status, 403);
+    const { message } = await res.json();
+    assert.equal(message, "Your plan's trips are on hold until this period's payment is confirmed. Check Manage billing on your dashboard.");
+    assert.doesNotMatch(message, /used all/);
   });
 });

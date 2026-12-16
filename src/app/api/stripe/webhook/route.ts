@@ -5,6 +5,7 @@ import { readBodyLimited } from "@/lib/readBody";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import {
   type BillingWrite,
   prepareChargeRefunded,
@@ -54,11 +55,13 @@ async function prepare(event: Stripe.Event): Promise<BillingWrite | null> {
   }
 }
 
+const isUniqueViolation = (err: unknown): err is Prisma.PrismaClientKnownRequestError =>
+  err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
+
 // Only a unique violation on the StripeEvent row means "already processed".
-// Any other unique violation (e.g. a UserProfile created concurrently at
-// sign-in) must return 500 so Stripe retries the event.
+// Any other one is a race with another writer (see below).
 function isDuplicateEvent(err: unknown): boolean {
-  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== "P2002") return false;
+  if (!isUniqueViolation(err)) return false;
   const target = err.meta?.target;
   const fields = Array.isArray(target) ? target : typeof target === "string" ? [target] : [];
   return fields.some((f) => String(f).includes("stripeEventId"));
@@ -91,6 +94,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
+  // While checkout is off in production nothing is sold there, so a test-mode event (from a forgotten
+  // test endpoint pointing here) must never write a plan or a pass into the live database.
+  if (!CHECKOUT_ENABLED && process.env.NODE_ENV === "production" && event.livemode === false) {
+    return NextResponse.json({ received: true, ignored: true });
+  }
+
   // ── Idempotency ──────────────────────────────────────────────────────────────
   // The StripeEvent row is written in the SAME transaction as the event's effects,
   // so it exists only if they committed. A crash or timeout mid-processing leaves
@@ -107,10 +116,19 @@ export async function POST(req: Request) {
     const write = await prepare(event);
     if (!write) return NextResponse.json({ received: true });
 
-    await prisma.$transaction(async (tx) => {
-      await tx.stripeEvent.create({ data: { stripeEventId: event.id, type: event.type } });
-      await write(tx);
-    });
+    const apply = () =>
+      prisma.$transaction(async (tx) => {
+        await tx.stripeEvent.create({ data: { stripeEventId: event.id, type: event.type } });
+        await write(tx);
+      });
+    try {
+      await apply();
+    } catch (err) {
+      // Two events can create the same row at once (a new Trip Pass, a profile created at sign-in). The
+      // transaction rolled back and the row now exists, so one more attempt applies this event to it.
+      if (!isUniqueViolation(err) || isDuplicateEvent(err)) throw err;
+      await apply();
+    }
   } catch (err) {
     // A concurrent delivery of the same event committed first — nothing left to do.
     if (isDuplicateEvent(err)) {

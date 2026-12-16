@@ -1,14 +1,18 @@
 import { getCurrentUser } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
 import { BLOCKING_SUBSCRIPTION_STATUSES } from "@/lib/billing";
-import { freeCreditsRemaining, tombstoneKeyForEmail } from "@/lib/freeCredits";
 import { appBaseUrl } from "@/lib/appUrl";
-import { CHECKOUT_ENABLED } from "@/lib/checkout";
+import { checkoutAllowed } from "@/lib/checkout";
 import { checkoutRatelimit } from "@/lib/ratelimit";
+import { readBodyLimited } from "@/lib/readBody";
+import { CURRENCY, PLANS, type PlanId } from "@/lib/plans";
 
 const PORTAL_URL = "/api/stripe/portal";
+
+const CheckoutSchema = z.object({ plan: z.enum(["trip_pass", "monthly", "annual"]) });
 
 function alreadySubscribed() {
   return NextResponse.json(
@@ -32,16 +36,53 @@ async function getOrCreateCustomerId(userId: string, email: string, existing: st
 
   await prisma.userProfile.upsert({
     where:  { id: userId },
-    create: { id: userId, stripeCustomerId: customer.id, availableCredits: await freeCreditsRemaining(prisma, userId, 0, await tombstoneKeyForEmail(email)) },
+    create: { id: userId, stripeCustomerId: customer.id },
     update: { stripeCustomerId: customer.id },
   });
   return customer.id;
 }
 
-export async function POST() {
+/**
+ * Prices are sent inline from src/lib/plans.ts, so there are no price ids to configure. clerkUserId goes
+ * in the session metadata AND on the object that outlives it (subscription or PaymentIntent), so it
+ * reaches every later invoice, refund and dispute event.
+ */
+function sessionParams(plan: PlanId, userId: string, customerId: string, baseUrl: string) {
+  const { name, amount } = PLANS[plan];
+  const price = { currency: CURRENCY, unit_amount: amount, product_data: { name: `TravalBee ${name}` } };
+  const common = {
+    customer:             customerId,
+    client_reference_id:  userId,
+    payment_method_types: ["card" as const],
+    cancel_url:           `${baseUrl}/pricing?cancelled=1`,
+  };
+
+  if (plan === "trip_pass") {
+    const metadata = { clerkUserId: userId, kind: "trip_pass" };
+    return {
+      ...common,
+      mode:                "payment" as const,
+      line_items:          [{ price_data: price, quantity: 1 }],
+      success_url:         `${baseUrl}/dashboard?purchased=trip_pass`,
+      metadata,
+      payment_intent_data: { metadata },
+    };
+  }
+  return {
+    ...common,
+    mode:                  "subscription" as const,
+    line_items:            [{ price_data: { ...price, recurring: { interval: PLANS[plan].interval } }, quantity: 1 }],
+    success_url:           `${baseUrl}/dashboard?subscribed=1`,
+    metadata:              { clerkUserId: userId },
+    subscription_data:     { metadata: { clerkUserId: userId } },
+    allow_promotion_codes: true,
+  };
+}
+
+export async function POST(req: Request) {
   // First thing: while checkout is off nothing may reach Stripe or the database.
-  if (!CHECKOUT_ENABLED) {
-    return NextResponse.json({ error: "Premium is coming soon. Checkout is not available yet." }, { status: 503 });
+  if (!checkoutAllowed()) {
+    return NextResponse.json({ error: "Paid plans are coming soon. Checkout is not available yet." }, { status: 503 });
   }
 
   const user = await getCurrentUser({ checkRevoked: true });
@@ -56,45 +97,38 @@ export async function POST() {
     return NextResponse.json({ error: "Too many attempts. Please try again shortly." }, { status: 429 });
   }
 
-  const priceId = process.env.STRIPE_PRICE_ID;
-  if (!priceId) {
-    console.error("[stripe/checkout] STRIPE_PRICE_ID is not set");
-    return NextResponse.json({ error: "Checkout is not available right now." }, { status: 500 });
+  let body: unknown = null;
+  try { body = JSON.parse((await readBodyLimited(req, 1024)) ?? ""); }
+  catch { /* refused below */ }
+  const parsed = CheckoutSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Please choose a plan." }, { status: 400 });
   }
+  const { plan } = parsed.data;
+  const subscribing = plan !== "trip_pass"; // a subscriber may still buy a pass
 
   try {
     // Refuse a second subscription. Check our mirror first, then Stripe itself,
     // because webhooks for a subscription started moments ago may not have arrived.
-    const localActive = await prisma.subscription.findFirst({
-      where:  { userId, status: { in: BLOCKING_SUBSCRIPTION_STATUSES } },
-      select: { id: true },
-    });
-    if (localActive) return alreadySubscribed();
+    if (subscribing) {
+      const localActive = await prisma.subscription.findFirst({
+        where:  { userId, status: { in: BLOCKING_SUBSCRIPTION_STATUSES } },
+        select: { id: true },
+      });
+      if (localActive) return alreadySubscribed();
+    }
 
     const profile    = await prisma.userProfile.findUnique({ where: { id: userId } });
     const customerId = await getOrCreateCustomerId(userId, email, profile?.stripeCustomerId ?? null);
 
-    const remote = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
-    if (remote.data.some((s) => BLOCKING_SUBSCRIPTION_STATUSES.includes(s.status))) {
-      return alreadySubscribed();
+    if (subscribing) {
+      const remote = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+      if (remote.data.some((s) => BLOCKING_SUBSCRIPTION_STATUSES.includes(s.status))) {
+        return alreadySubscribed();
+      }
     }
 
-    const baseUrl = appBaseUrl();
-
-    // clerkUserId is stored in session metadata AND subscription_data.metadata so it
-    // flows to every subscription and invoice event.
-    const session = await stripe.checkout.sessions.create({
-      mode:                  "subscription",
-      customer:              customerId,
-      client_reference_id:   userId,
-      payment_method_types:  ["card"],
-      line_items:            [{ price: priceId, quantity: 1 }],
-      success_url:           `${baseUrl}/dashboard?subscribed=1`,
-      cancel_url:            `${baseUrl}/pricing?cancelled=1`,
-      metadata:              { clerkUserId: userId },
-      subscription_data:     { metadata: { clerkUserId: userId } },
-      allow_promotion_codes: true,
-    });
+    const session = await stripe.checkout.sessions.create(sessionParams(plan, userId, customerId, appBaseUrl()));
 
     return NextResponse.json({ url: session.url });
   } catch (err) {

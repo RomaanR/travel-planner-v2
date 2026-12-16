@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  creditsSummary, initialFromEmail, journeyCountText, planLabel, planRuleText, providerLabel,
+  balanceRows, initialFromEmail, journeyCountText, planLabel, providerLabel, tripsLeftText,
 } from "../src/components/account/accountModel.ts";
 import robots from "../src/app/robots.ts";
 
@@ -31,25 +31,84 @@ test("providerLabel: Google, email and password, and a neutral fallback", () => 
   assert.equal(providerLabel("saml"), "Signed in");
 });
 
-test("planLabel", () => {
-  assert.equal(planLabel(true), "Premium");
-  assert.equal(planLabel(false), "Free");
+test("planLabel names the four plans", () => {
+  assert.deepEqual(["free", "trip_pass", "monthly", "annual"].map(planLabel), ["Free plan", "Trip Pass", "Monthly plan", "Annual plan"]);
 });
 
-test("creditsSummary: of-allowance, singular, zero, and bonus credits above the allowance", () => {
-  assert.equal(creditsSummary(3, 5), "3 of 5 generations remaining");
-  assert.equal(creditsSummary(1, 5), "1 of 5 generation remaining");
-  assert.equal(creditsSummary(5, 5), "5 of 5 generations remaining");
-  assert.equal(creditsSummary(0, 5), "No generations remaining");
-  assert.equal(creditsSummary(-2, 5), "No generations remaining");
-  assert.equal(creditsSummary(7, 5), "7 generations remaining");
-  assert.equal(creditsSummary(4, 10), "4 of 10 generations remaining");
+test("tripsLeftText: singular, plural and none", () => {
+  assert.equal(tripsLeftText(3), "3 trips left");
+  assert.equal(tripsLeftText(1), "1 trip left");
+  assert.equal(tripsLeftText(0), "No trips left");
+  assert.equal(tripsLeftText(-2), "No trips left");
 });
 
-test("planRuleText: free is a rolling 30 days, premium resets per paid period; trip length follows the plan", () => {
-  assert.equal(planRuleText(false, 5, 3), "5 free generations in any rolling 30 days. Trips of up to 3 days.");
-  assert.equal(planRuleText(true, 10, 14), "10 generations with each paid billing period. Trips of up to 14 days.");
-  assert.match(planRuleText(false, 5, 1), /up to 1 day\./);
+const status = (over) => ({ isPremium: false, plan: "free", free: 1, subscription: 0, pass: 0, maxDays: 3, refreshesAt: null, passExpiresAt: null, paymentPending: false, ...over });
+const when = new Date("2027-07-04T00:00:00Z");
+
+test("balanceRows: the free trip, and the date it returns once used", () => {
+  assert.deepEqual(balanceRows(status({})), [{ label: "Free trip", value: "1 trip left", note: "1 trip every 30 days, up to 3 days." }]);
+  assert.equal(balanceRows(status({ free: 0, refreshesAt: when }))[0].note, "Your next free trip is available on 4 July 2027.");
+});
+
+test("balanceRows: a subscriber sees the plan's trips and refresh date, and pass trips separately with their expiry", () => {
+  const rows = balanceRows(status({ isPremium: true, plan: "annual", free: 0, subscription: 2, pass: 2, refreshesAt: when, passExpiresAt: when }));
+  assert.deepEqual(rows, [
+    { label: "Annual plan", value: "2 trips left", note: "Refreshes on 4 July 2027. Unused trips do not roll over." },
+    { label: "Trip Pass", value: "2 trips left", note: "Next expiry 4 July 2027." },
+  ]);
+  assert.equal(balanceRows(status({ isPremium: true, plan: "monthly", subscription: 0 }))[0].note, "Unused trips do not roll over.");
+});
+
+test("an unpaid renewal says so, on the account page, dashboard and planner", () => {
+  const [row] = balanceRows(status({ isPremium: true, plan: "monthly", subscription: 0, paymentPending: true }));
+  assert.equal(row.value, "Trips on hold");
+  assert.equal(row.note, "Your plan's trips are on hold until this period's payment is confirmed. Check Manage billing.");
+  assert.match(read("src/app/dashboard/page.tsx"), /credit\.paymentPending \? "Payment pending"/);
+  assert.match(read("src/app/curate/page.tsx"), /paymentPending=\{paymentPending\}/);
+  assert.match(read("src/app/curate/CurateClient.tsx"), /paymentPending \? PAYMENT_PENDING_MESSAGE/);
+});
+
+test("terms: only a full refund or an open or lost dispute removes a pass's trips", () => {
+  assert.match(
+    read("src/app/terms/page.tsx").replace(/\s+/g, " "),
+    /A fully refunded Trip Pass, or one with an open or lost payment dispute, loses its unused trips\./,
+  );
+});
+
+const PAGES = ["src/app/pricing/page.tsx", "src/app/pricing/layout.tsx", "src/content/faqs.ts", "src/app/itinerary/page.tsx", "src/app/dashboard/page.tsx"];
+
+test("copy: the perks that do not exist and the unlimited promise are gone", () => {
+  for (const page of PAGES) {
+    assert.doesNotMatch(read(page), /Dedicated Concierge|Advanced Transit|unlimited|Pay once|Standard Transit|Standard Routing|14 days/i, page);
+  }
+});
+
+test("pricing: auto-renewal is stated, subscribers manage in the portal and can still buy a pass", () => {
+  const page = read("src/app/pricing/page.tsx");
+  assert.equal(page.match(/Renews automatically at/g).length, 2);
+  assert.match(page, /subscription && plan !== "trip_pass"/);
+  assert.match(page, /href="\/api\/stripe\/portal"/);
+  for (const plan of ["trip_pass", "monthly", "annual"]) assert.ok(page.includes(`"${plan}"`), plan);
+});
+
+test("copy: deleting an account says unused pass trips are forfeited", () => {
+  for (const file of ["src/components/account/AccountView.tsx", "src/components/auth/DeleteAccountDialog.tsx"]) {
+    assert.match(read(file), /Trip Pass trips,? (are )?forfeited/, file);
+  }
+});
+
+test("copy: the dashboard has no HTML entity inside a JavaScript string", () => {
+  assert.doesNotMatch(read("src/app/dashboard/page.tsx"), /["`][^"`<>\n]*&apos;[^"`<>\n]*["`]/);
+});
+
+test("the planners take the trip length from the profile, and the client caps stored requests at 7 days", () => {
+  for (const form of ["src/components/CurationForm.tsx", "src/components/TailorForm.tsx"]) {
+    assert.match(read(form), /setMaxDays\(data\.maxDays\)/, form);
+    assert.doesNotMatch(read(form), /\b14\b\)|isPremium/, form);
+  }
+  assert.match(read("src/components/CurationForm.tsx"), /readPlannerPrefill\([^;]*PAID_MAX_DAYS\)/);
+  assert.match(read("src/app/itinerary/page.tsx"), /max\(PAID_MAX_DAYS\)/);
+  assert.match(read("src/app/itinerary/page.tsx"), /\{paywalled\.message\}/, "shows the server's reason");
 });
 
 test("journeyCountText", () => {

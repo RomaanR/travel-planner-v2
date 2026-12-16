@@ -2,7 +2,8 @@
 // Prisma is a fake. Run: node --test scripts/test-auth-server-credits.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { freeCreditsRemaining, tombstoneKeyForEmail, resetTombstoneWarning, FREE_MONTHLY_GENERATIONS } from "../src/lib/freeCredits.ts";
+import { freeCreditsRemaining, tombstoneKeyForEmail, resetTombstoneWarning } from "../src/lib/freeCredits.ts";
+import { FREE_TRIPS } from "../src/lib/plans.ts";
 import { deleteUserDataWith, DeletionRefusedError } from "../src/lib/accountDeletionCore.ts";
 import { tombstoneKey } from "../src/lib/auth/emailKey.ts";
 
@@ -16,29 +17,29 @@ function fakeDb(rows) {
     costLog: {
       async count({ where }) {
         const ids = typeof where.userId === "string" ? [where.userId] : where.userId.in;
-        return rows.filter((r) => ids.includes(r.userId) && r.createdAt >= where.createdAt.gte && r.success === where.success).length;
+        const charged = where.OR.map((c) => c.chargedTo);
+        return rows.filter((r) => ids.includes(r.userId) && r.createdAt >= where.createdAt.gte && r.success === where.success && charged.includes(r.chargedTo)).length;
       },
     },
   };
 }
-const row = (userId, ageDays = 1, success = true) => ({ userId, createdAt: new Date(Date.now() - ageDays * DAY), success });
+const row = (userId, ageDays = 1, success = true, chargedTo = null) => ({ userId, createdAt: new Date(Date.now() - ageDays * DAY), success, chargedTo });
 
-test("freeCreditsRemaining: old signature still counts only the user's own rows", async () => {
-  const db = fakeDb([row("u1"), row("u1"), row("u1", 40), row("u1", 1, false), row("other")]);
-  assert.equal(await freeCreditsRemaining(db, "u1", 0), FREE_MONTHLY_GENERATIONS - 2);
-  assert.equal(await freeCreditsRemaining(db, "u1", 2), FREE_MONTHLY_GENERATIONS + 2 - 2);
-  assert.equal(await freeCreditsRemaining(fakeDb([]), "u1", 0), FREE_MONTHLY_GENERATIONS);
+test("freeCreditsRemaining counts only the user's own free and legacy rows", async () => {
+  const db = fakeDb([row("u1"), row("u1", 1, true, "free"), row("u1", 1, true, "pass"), row("u1", 1, true, "subscription"), row("u1", 40), row("u1", 1, false), row("other")]);
+  assert.equal(await freeCreditsRemaining(db, "u1", 3), FREE_TRIPS + 3 - 2);
+  assert.equal(await freeCreditsRemaining(fakeDb([]), "u1", 0), FREE_TRIPS);
 });
 
-test("re-signup after deletion with the same (normalised) email does not regain free credits", async () => {
+test("re-signup after deletion with the same (normalised) email does not regain the free trip", async () => {
   const oldTomb = await tombstoneKey("Ada.Lovelace+a@gmail.com", PEPPER);
-  // The deleted account spent 4 credits; its rows were re-keyed to the tombstone.
-  const db = fakeDb(Array.from({ length: 4 }, () => row(oldTomb)));
+  // The deleted account used its trip; its rows were re-keyed to the tombstone.
+  const db = fakeDb([row(oldTomb)]);
   const newKey = await tombstoneKeyForEmail("adalovelace@googlemail.com", { env: ENV });
   assert.equal(newKey, oldTomb);
-  assert.equal(await freeCreditsRemaining(db, "brand-new-sub", 0, newKey), FREE_MONTHLY_GENERATIONS - 4);
+  assert.equal(await freeCreditsRemaining(db, "brand-new-sub", 0, newKey), 0);
   // Without the tombstone the reset would work, so the test would catch a caller that forgets it.
-  assert.equal(await freeCreditsRemaining(db, "brand-new-sub", 0), FREE_MONTHLY_GENERATIONS);
+  assert.equal(await freeCreditsRemaining(db, "brand-new-sub", 0), FREE_TRIPS);
 });
 
 test("a different email does not inherit someone else's tombstone", async () => {
@@ -46,18 +47,18 @@ test("a different email does not inherit someone else's tombstone", async () => 
   const db = fakeDb(Array.from({ length: 5 }, () => row(oldTomb)));
   const other = await tombstoneKeyForEmail("bob@example.com", { env: ENV });
   assert.notEqual(other, oldTomb);
-  assert.equal(await freeCreditsRemaining(db, "sub-2", 0, other), FREE_MONTHLY_GENERATIONS);
+  assert.equal(await freeCreditsRemaining(db, "sub-2", 0, other), FREE_TRIPS);
 });
 
 test("tombstone rows older than the 30-day window and failed rows do not count", async () => {
   const tomb = await tombstoneKey("ada@example.com", PEPPER);
   const db = fakeDb([row(tomb, 31), row(tomb, 1, false), row(tomb, 2)]);
-  assert.equal(await freeCreditsRemaining(db, "s", 0, tomb), FREE_MONTHLY_GENERATIONS - 1);
+  assert.equal(await freeCreditsRemaining(db, "s", 1, tomb), FREE_TRIPS);
 });
 
-test("bonus credits still add on top, and the balance never goes below zero", async () => {
+test("bonus trips still add on top, and the balance never goes below zero", async () => {
   const tomb = await tombstoneKey("ada@example.com", PEPPER);
-  const db = fakeDb(Array.from({ length: 7 }, () => row(tomb)));
+  const db = fakeDb(Array.from({ length: 3 }, () => row(tomb)));
   assert.equal(await freeCreditsRemaining(db, "s", 3, tomb), 1);
   assert.equal(await freeCreditsRemaining(db, "s", 0, tomb), 0);
 });
@@ -77,7 +78,7 @@ test("missing pepper or email degrades gracefully: null key, one warning, no thr
   assert.equal(await tombstoneKeyForEmail(undefined, { env: ENV, log }), null);
   assert.equal(await tombstoneKeyForEmail(null, { env: ENV, log }), null);
   // The count still works with a null key (own rows only).
-  assert.equal(await freeCreditsRemaining(fakeDb([row("u")]), "u", 0, null), FREE_MONTHLY_GENERATIONS - 1);
+  assert.equal(await freeCreditsRemaining(fakeDb([row("u")]), "u", 0, null), FREE_TRIPS - 1);
 });
 
 test("missing pepper in production is an ERROR-level auth_pepper_missing event; in development it is not", async () => {

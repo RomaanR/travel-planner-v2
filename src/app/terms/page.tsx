@@ -124,7 +124,47 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                5. Affiliate Links
+                5. Plans, Renewal and Cancellation
+              </h2>
+              <p className="mb-3">
+                Without payment you may create 1 itinerary (a &quot;trip&quot;) of up to 3 days in
+                any 30 days. Paid options allow trips of up to 7 days. Prices are in US dollars.
+              </p>
+              <ul className="list-disc pl-5 space-y-2">
+                <li>
+                  <strong className="text-ink">Trip Pass, $4.99:</strong> a single payment for 2
+                  trips, which expire 12 months after purchase. Passes add up.
+                </li>
+                <li>
+                  <strong className="text-ink">Monthly, $6.99 a month</strong> and{" "}
+                  <strong className="text-ink">Annual, $49.99 a year:</strong> 3 trips each month.
+                  Unused trips do not roll over, and the Annual plan does not provide the year&apos;s
+                  trips in advance.
+                </li>
+                <li>
+                  <strong className="text-ink">Renewal:</strong> Monthly and Annual plans renew
+                  automatically and are charged at the start of each period until cancelled.
+                </li>
+                <li>
+                  <strong className="text-ink">Cancellation:</strong> you may cancel at any time from
+                  your account. Access continues to the end of the period already paid for, without
+                  proration.
+                </li>
+                <li>
+                  A trip is used only when an itinerary is successfully created. A fully refunded
+                  Trip Pass, or one with an open or lost payment dispute, loses its unused trips.
+                  Deleting your account forfeits any unused trips. See the{" "}
+                  <Link href="/refunds" className="text-emerald-accent hover:text-ink transition-colors">
+                    Refund Policy
+                  </Link>
+                  .
+                </li>
+              </ul>
+            </section>
+
+            <section>
+              <h2 className="font-serif italic text-2xl text-ink mb-3">
+                6. Affiliate Links
               </h2>
               <p>
                 The Service may include affiliate links to third-party booking
@@ -136,7 +176,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                6. Limitation of Liability
+                7. Limitation of Liability
               </h2>
               <p>
                 The Service is provided &quot;as is&quot; and &quot;as
@@ -152,7 +192,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                7. Intellectual Property
+                8. Intellectual Property
               </h2>
               <p>
                 Generated itineraries are provided for your personal,
@@ -165,7 +205,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                8. Changes to Terms
+                9. Changes to Terms
               </h2>
               <p>
                 We may update these Terms at any time. The &quot;Last
@@ -177,7 +217,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                9. Contact
+                10. Contact
               </h2>
               <p>
                 For questions about these Terms, email us at{" "}
@@ -192,7 +232,7 @@ export default function TermsPage() {
 
             <section>
               <h2 className="font-serif italic text-2xl text-ink mb-3">
-                10. Governing Law
+                11. Governing Law
               </h2>
               <p>
                 These Terms of Service shall be governed by and construed in

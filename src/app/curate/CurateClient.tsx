@@ -5,7 +5,8 @@ import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { BACK_PILL } from "@/lib/ui";
-import { CHECKOUT_ENABLED } from "@/lib/checkout";
+import { CHECKOUT_UI_ENABLED } from "@/lib/checkout";
+import { PAYMENT_PENDING_MESSAGE } from "@/lib/plans";
 import { useRouter } from "next/navigation";
 import { track } from "@/lib/analytics";
 import Navbar from "@/components/Navbar";
@@ -15,7 +16,7 @@ import type { ItineraryRequest } from "@/types/itinerary";
 
 type Mode = "inspire" | "tailor";
 
-export default function CurateClient({ credits }: { credits?: number }) {
+export default function CurateClient({ credits, paymentPending }: { credits?: number; paymentPending?: boolean }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("inspire");
   const [loading, setLoading] = useState(false);
@@ -124,22 +125,16 @@ export default function CurateClient({ credits }: { credits?: number }) {
           >
             <Sparkles size={16} strokeWidth={1.5} className="text-burnt-orange shrink-0 mt-0.5" />
             <div>
-              <p className="micro-copy text-burnt-orange mb-1">No Credits Remaining</p>
+              <p className="micro-copy text-burnt-orange mb-1">{paymentPending ? "Payment Pending" : "No Trips Left"}</p>
               <p className="font-sans text-sm text-ink-light leading-relaxed">
-                You&apos;ve used your complimentary itinerary.{" "}
-                {CHECKOUT_ENABLED ? (
-                  <>
-                    <Link
-                      href="/pricing"
-                      className="text-ink underline underline-offset-2 hover:text-burnt-orange transition-colors duration-200"
-                    >
-                      Purchase a credit
-                    </Link>{" "}
-                    to curate your next journey.
-                  </>
-                ) : (
-                  "Premium is coming soon."
-                )}
+                {paymentPending ? PAYMENT_PENDING_MESSAGE : "You have no trips left."}{" "}
+                <Link
+                  href="/pricing"
+                  className="text-ink underline underline-offset-2 hover:text-burnt-orange transition-colors duration-200"
+                >
+                  See plans
+                </Link>
+                {CHECKOUT_UI_ENABLED ? "." : " (paid plans are coming soon)."}
               </p>
             </div>
           </motion.div>

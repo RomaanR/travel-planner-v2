@@ -9,7 +9,8 @@ import {
   funnelSteps, isRealUserId, parsePeriod, percent, periodStart, summariseFeeds, utcDayKey, utcDaysStart,
 } from "../src/lib/admin/model.ts";
 import {
-  loadActiveUsers, loadAudience, loadDailyGenerations, loadDailySignups, loadFunnel, loadGenerationStats, loadRevenue, loadUsersTable,
+  loadActiveUsers, loadAudience, loadDailyGenerations, loadDailySignups, loadFunnel, loadGenerationStats, loadRevenue, loadTripStats,
+  loadUsersTable,
 } from "../src/lib/admin/queries.ts";
 import robots from "../src/app/robots.ts";
 
@@ -187,8 +188,11 @@ test("loadUsersTable: per-user counts and last activity from whichever source is
       },
     },
     trip: { groupBy: async () => [{ userId: "a", _count: { _all: 1 }, _max: { createdAt: ago(5) } }] },
+    tripPass: { findMany: async () => [{ id: "p1", userId: "a", trips: 2 }, { id: "p2", userId: "a", trips: 2 }] },
+    tripCharge: { findMany: async () => [{ passId: "p1" }] },
   };
   const [a, b] = await loadUsersTable(db, NOW);
+  assert.deepEqual([a.passTrips, b.passTrips], [3, 0]);
   assert.equal(recentFrom, "2026-02-14T00:00:00.000Z");
   assert.equal(a.generations30d, 2);
   assert.equal(a.savedTrips, 1);
@@ -197,8 +201,9 @@ test("loadUsersTable: per-user counts and last activity from whichever source is
 });
 
 test("loadRevenue: net of refunds, other currencies never added to USD, no margin without revenue", async () => {
-  const db = (paid, cost) => ({
+  const db = (paid, cost, passes = []) => ({
     invoice: { groupBy: async () => paid, findMany: async () => [] },
+    tripPass: { groupBy: async () => passes },
     costLog: { aggregate: async () => ({ _sum: { totalCost: cost } }) },
   });
   const row = (currency, amountPaid, amountRefunded) => ({ currency, _count: { _all: 1 }, _sum: { amountPaid, amountRefunded } });
@@ -209,8 +214,25 @@ test("loadRevenue: net of refunds, other currencies never added to USD, no margi
   assert.equal(r.margin, 75);
   assert.equal(r.paidCount, 2);
 
+  // Trip Passes add to the same totals, net of their refunds.
+  const wheres = [];
+  const withPasses = db([row("usd", 699, 0)], "0", [row("usd", 998, 499)]);
+  withPasses.tripPass.groupBy = async ({ where }) => { wheres.push(where); return [row("usd", 998, 499)]; };
+  const p = await loadRevenue(withPasses, ago(24));
+  assert.equal(p.netUsd, 11.98);
+  assert.deepEqual([p.paidCount, p.passCount, p.byCurrency.length], [1, 1, 1]);
+  assert.deepEqual(wheres, [{ purchasedAt: { gte: ago(24) } }], "passes are dated by purchase");
+
   const empty = await loadRevenue(db([], null), null);
   assert.deepEqual([empty.netUsd, empty.grossProfit, empty.margin], [0, 0, null]);
+});
+
+test("loadTripStats: passes sold, usable and revoked, and the trips taken from paid plans", async () => {
+  const db = {
+    tripPass: { count: async (args) => (!args ? 5 : args.where.expiresAt ? 3 : 1) },
+    tripCharge: { count: async ({ where }) => (where.source === "pass" ? 4 : 7) },
+  };
+  assert.deepEqual(await loadTripStats(db, NOW), { sold: 5, active: 3, revoked: 1, passTrips: 4, subscriptionTrips: 7 });
 });
 
 test("loadFunnel: all time starts at the epoch and the date parameter is normalised to UTC", async () => {

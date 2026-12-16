@@ -50,7 +50,7 @@ export default function RevenueView({ period, revenue, billing }: RevenueViewPro
   const within = periodLabel(period);
   return (
     <AdminShell tab="revenue" title="Revenue and billing" period={period}>
-      <Block title="Revenue and margin" note={`Paid invoices net of refunds (lost disputes not deducted), USD · ${within}`} result={revenue}>
+      <Block title="Revenue and margin" note={`Paid invoices and Trip Passes net of refunds (lost disputes not deducted), USD · ${within}`} result={revenue}>
         {(r) => {
           const tone = r.grossProfit >= 0 ? "good" : "warn";
           const others = r.byCurrency.filter((c) => c.currency.toLowerCase() !== "usd");
@@ -59,11 +59,12 @@ export default function RevenueView({ period, revenue, billing }: RevenueViewPro
               <StatGrid>
                 <Stat label="Net revenue" value={formatUsd(r.netUsd)} />
                 <Stat label="Paid invoices" value={formatCount(r.paidCount)} />
+                <Stat label="Trip Passes" value={formatCount(r.passCount)} />
                 <Stat label="Total cost" value={formatUsd(r.totalCost)} hint="Model and Places" />
                 <Stat label="Gross profit" value={formatUsd(r.grossProfit)} tone={tone} />
                 <Stat label="Profit margin" value={formatPercent(r.margin)} tone={r.margin === null ? "ink" : tone} />
               </StatGrid>
-              {r.paidCount === 0 && <p className="font-sans text-xs text-ink-light mt-2">No paid invoices in this period. {PAUSED}</p>}
+              {r.paidCount + r.passCount === 0 && <p className="font-sans text-xs text-ink-light mt-2">No payments in this period. {PAUSED}</p>}
               {others.length > 0 && (
                 <p className="font-sans text-xs text-burnt-orange mt-2">
                   Not included above: {others.map((c) => formatMinor(c.net, c.currency)).join(", ")}.

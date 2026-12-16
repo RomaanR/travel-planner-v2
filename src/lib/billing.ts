@@ -3,7 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { logEvent, reportError } from "@/lib/log";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
-import { PREMIUM_MONTHLY_CREDITS, freeCreditsRemaining } from "@/lib/credits";
+import { CURRENCY, PASS_TRIPS, PASS_VALID_MONTHS, PLANS, SUBSCRIBED_STATUSES, addMonthsUtc } from "@/lib/plans";
 
 // ─── Billing service ──────────────────────────────────────────────────────────
 // Stripe is the source of truth. Each handler below runs in two phases:
@@ -13,16 +13,8 @@ import { PREMIUM_MONTHLY_CREDITS, freeCreditsRemaining } from "@/lib/credits";
 //      with the StripeEvent idempotency row. Either everything commits or nothing.
 // This makes delivery order irrelevant and retries safe.
 
-// past_due keeps access while Stripe retries the card; Stripe moves the
-// subscription to unpaid/canceled once retries are exhausted.
-const PREMIUM_STATUSES = new Set<string>(["active", "trialing", "past_due"]);
-
 // A second checkout is refused while any of these exist (unpaid → send to portal).
-export const BLOCKING_SUBSCRIPTION_STATUSES = ["active", "trialing", "past_due", "unpaid"];
-
-// Only these invoices start a new credit period. subscription_update (prorations)
-// and manual invoices never reset credits.
-const CREDIT_GRANT_REASONS = new Set<string>(["subscription_create", "subscription_cycle"]);
+export const BLOCKING_SUBSCRIPTION_STATUSES = [...SUBSCRIBED_STATUSES, "unpaid"];
 
 type Tx = Prisma.TransactionClient;
 export type BillingWrite = (tx: Tx) => Promise<void>;
@@ -33,7 +25,7 @@ const refId = (ref: Ref): string | null => (typeof ref === "string" ? ref : ref?
 const toDate = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000) : null);
 
 export function hasPremiumStatus(status: string): boolean {
-  return PREMIUM_STATUSES.has(status);
+  return SUBSCRIBED_STATUSES.includes(status);
 }
 
 function reportUnlinked(kind: string, stripeId: string) {
@@ -60,7 +52,7 @@ async function resolveUserId(
   return customer.metadata?.clerkUserId ?? null;
 }
 
-/** Recompute isPremium from the user's subscriptions; on downgrade, fall back to the free allowance. */
+/** Recompute isPremium from the user's subscriptions. Trip balances are derived, not stored (entitlements.ts). */
 async function applyPremiumState(tx: Tx, userId: string, customerId: string): Promise<void> {
   const subs      = await tx.subscription.findMany({ where: { userId }, select: { status: true } });
   const isPremium = subs.some((s) => hasPremiumStatus(s.status));
@@ -70,40 +62,16 @@ async function applyPremiumState(tx: Tx, userId: string, customerId: string): Pr
     // No profile and nothing active (e.g. the account was deleted and its
     // subscription cancelled) — don't recreate a profile for that user.
     if (!isPremium) return;
-    await tx.userProfile.create({
-      data: {
-        id:               userId,
-        isPremium,
-        stripeCustomerId: customerId,
-        // Premium credits arrive with the paid invoice (same transaction, applied after this).
-        availableCredits: 0,
-      },
-    });
+    await tx.userProfile.create({ data: { id: userId, isPremium, stripeCustomerId: customerId } });
     return;
   }
 
   const data: Prisma.UserProfileUpdateInput = {};
   if (!profile.stripeCustomerId) data.stripeCustomerId = customerId;
-  if (profile.isPremium !== isPremium) {
-    data.isPremium = isPremium;
-    // Losing premium must not leave the user at 0 credits — they return to the free tier.
-    // A display snapshot only, so no tombstone key: a Stripe webhook has no email for this user. The free
-    // allowance is enforced at generation time (credits.ts), which does include the tombstone.
-    if (!isPremium) data.availableCredits = await freeCreditsRemaining(tx, userId, profile.bonusCredits);
-  }
+  if (profile.isPremium !== isPremium) data.isPremium = isPremium;
   if (Object.keys(data).length > 0) {
     await tx.userProfile.update({ where: { id: userId }, data });
   }
-}
-
-/** The latest invoice for this subscription that has granted credits, other than `invoiceId`. */
-async function newerGrantExists(tx: Tx, subscriptionId: string, invoiceId: string, paidAt: Date | null) {
-  if (!paidAt) return false;
-  const newer = await tx.invoice.findFirst({
-    where:  { subscriptionId, id: { not: invoiceId }, creditsGrantedAt: { not: null }, paidAt: { gt: paidAt } },
-    select: { id: true },
-  });
-  return newer !== null;
 }
 
 // ─── Subscription ─────────────────────────────────────────────────────────────
@@ -124,6 +92,7 @@ export async function prepareSubscriptionSync(subscriptionId: string): Promise<B
     stripeCustomerId:   customerId,
     status:             sub.status,
     priceId:            item?.price?.id ?? null,
+    interval:           item?.price?.recurring?.interval ?? null,
     cancelAtPeriodEnd:  sub.cancel_at_period_end,
     currentPeriodStart: toDate(item?.current_period_start),
     currentPeriodEnd:   toDate(item?.current_period_end),
@@ -137,7 +106,7 @@ export async function prepareSubscriptionSync(subscriptionId: string): Promise<B
   };
 }
 
-// ─── Invoice (payment record + monthly credit grant) ──────────────────────────
+// ─── Invoice (payment record) ─────────────────────────────────────────────────
 
 export async function prepareInvoiceSync(invoiceId: string): Promise<BillingWrite> {
   const invoice = await stripe.invoices.retrieve(invoiceId);
@@ -168,42 +137,103 @@ export async function prepareInvoiceSync(invoiceId: string): Promise<BillingWrit
     paidAt,
     hostedInvoiceUrl: invoice.hosted_invoice_url ?? null,
   };
-  const startsCreditPeriod =
-    invoice.status === "paid" && CREDIT_GRANT_REASONS.has(invoice.billing_reason ?? "");
-
   return async (tx) => {
-    // Subscription first, so isPremium reflects the current status before granting.
     await subscriptionWrite(tx);
-
-    const row = await tx.invoice.upsert({
-      where:  { id: invoice.id },
-      create: { id: invoice.id, ...data },
-      update: data,
+    await tx.invoice.upsert({ where: { id: invoice.id }, create: { id: invoice.id, ...data }, update: {} });
+    // Paid is final: a slower handler holding an older, unpaid read must not undo it.
+    await tx.invoice.updateMany({
+      where: { id: invoice.id, ...(data.status === "paid" ? {} : { status: { not: "paid" } }) },
+      data,
     });
+  };
+}
 
-    if (!startsCreditPeriod || row.creditsGrantedAt) return;
+// ─── Trip Pass ────────────────────────────────────────────────────────────────
 
-    // A late-delivered old invoice must not reset credits in a newer period.
-    const stale   = await newerGrantExists(tx, subscriptionId, invoice.id, paidAt);
-    const profile = await tx.userProfile.findUnique({
-      where:  { id: userId },
-      select: { isPremium: true, bonusCredits: true },
-    });
-    if (!stale && profile?.isPremium) {
-      // Premium is a per-period allowance: reset to the plan amount (plus any
-      // manually granted bonus, which also stacks on the free tier), don't accumulate.
-      await tx.userProfile.update({
-        where: { id: userId },
-        data:  { availableCredits: PREMIUM_MONTHLY_CREDITS + profile.bonusCredits },
+type PassSync = { userId: string | null; write: BillingWrite };
+
+// Dispute outcomes that leave the money with us. Anything else (open or lost) takes the pass back;
+// "prevented" does neither (a refund that comes with it is caught as a refund).
+const DISPUTE_WON = ["won", "warning_closed"];
+const DISPUTE_HARMLESS = [...DISPUTE_WON, "prevented"];
+
+/**
+ * Writes a Trip Pass from the CURRENT state of its payment, so purchase, refund and dispute events can
+ * arrive in any order, any number of times. Null when the payment is not a Trip Pass.
+ *
+ * Each change is a conditional update, so a slower handler holding an older read cannot undo a newer
+ * one: refunded amounts only grow, a refund revocation is final, and only a won dispute lifts a
+ * dispute revocation.
+ */
+export async function preparePassSync(paymentIntentId: string): Promise<PassSync | null> {
+  const intent = await stripe.paymentIntents.retrieve(paymentIntentId, { expand: ["latest_charge"] });
+  if (intent.metadata?.kind !== "trip_pass") return null;
+
+  const userId = intent.metadata.clerkUserId;
+  if (!userId) {
+    reportUnlinked("payment", intent.id);
+    return { userId: null, write: noop };
+  }
+  if (intent.status !== "succeeded") return { userId, write: noop }; // nothing was paid
+  const charge = intent.latest_charge;
+  // Without the charge the refund state is unknown: fail, so Stripe retries.
+  if (!charge || typeof charge === "string") throw new Error(`PaymentIntent ${intent.id} came without its charge`);
+
+  // The price check gates creating a pass only: a later price change must not stop refunds of old ones.
+  const matchesPlan = intent.currency === CURRENCY && intent.amount_received === PLANS.trip_pass.amount;
+  const disputes = (await stripe.disputes.list({ payment_intent: intent.id, limit: 100 })).data;
+  const disputed = disputes.some((d) => !DISPUTE_HARMLESS.includes(d.status));
+  const won = disputes.length > 0 && disputes.every((d) => DISPUTE_WON.includes(d.status));
+  const purchasedAt = new Date(charge.created * 1000);
+  const id = intent.id;
+
+  return {
+    userId,
+    write: async (tx) => {
+      if (matchesPlan) {
+        await tx.tripPass.upsert({
+          where:  { id },
+          create: {
+            id,
+            userId,
+            trips:      PASS_TRIPS,
+            amountPaid: intent.amount_received,
+            currency:   intent.currency,
+            purchasedAt,
+            expiresAt:  addMonthsUtc(purchasedAt, PASS_VALID_MONTHS),
+          },
+          update: {},
+        });
+      } else if (!(await tx.tripPass.findUnique({ where: { id }, select: { id: true } }))) {
+        reportError(new Error(`Trip Pass payment ${id} does not match the plan price: not granted`), { where: "billing" });
+        return;
+      }
+
+      await tx.tripPass.updateMany({
+        where: { id, amountRefunded: { lt: charge.amount_refunded } },
+        data:  { amountRefunded: charge.amount_refunded },
       });
-    }
-    await tx.invoice.update({ where: { id: invoice.id }, data: { creditsGrantedAt: new Date() } });
+
+      if (charge.refunded) { // true once amount_refunded === amount; a partial refund is recorded only
+        await tx.tripPass.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: "refund" } });
+        await tx.tripPass.updateMany({ where: { id, revokedReason: "dispute" }, data: { revokedReason: "refund" } });
+      } else if (disputed) {
+        await tx.tripPass.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: "dispute" } });
+      } else if (won) {
+        await tx.tripPass.updateMany({ where: { id, revokedReason: "dispute" }, data: { revokedAt: null, revokedReason: null } });
+      }
+    },
   };
 }
 
 // ─── Checkout ─────────────────────────────────────────────────────────────────
 
 export async function prepareCheckoutCompleted(session: Stripe.Checkout.Session): Promise<BillingWrite> {
+  if (session.mode === "payment") {
+    const paymentIntentId = refId(session.payment_intent);
+    if (session.payment_status !== "paid" || !paymentIntentId) return noop;
+    return (await preparePassSync(paymentIntentId))?.write ?? noop;
+  }
   if (session.mode !== "subscription") return noop;
 
   // The invoice sync covers the subscription too. invoice.paid usually arrives
@@ -229,46 +259,41 @@ async function invoiceIdForPaymentIntent(paymentIntentId: string | null): Promis
 }
 
 export async function prepareChargeRefunded(charge: Stripe.Charge): Promise<BillingWrite> {
-  const invoiceId = await invoiceIdForPaymentIntent(refId(charge.payment_intent));
+  const paymentIntentId = refId(charge.payment_intent);
+  if (!paymentIntentId) return noop;
+
+  const pass = await preparePassSync(paymentIntentId);
+  if (pass) return pass.write;
+
+  const invoiceId = await invoiceIdForPaymentIntent(paymentIntentId);
   if (!invoiceId) return noop;
+  const invoiceWrite = await prepareInvoiceSync(invoiceId);
 
-  const invoiceWrite  = await prepareInvoiceSync(invoiceId);
-  const fullyRefunded = charge.refunded; // true once amount_refunded === amount
-
+  // A full refund of the current period's invoice withdraws its trips (derived in entitlements.ts).
+  // Access itself follows the subscription — cancel it in Stripe to end it.
   return async (tx) => {
     await invoiceWrite(tx);
-
-    const row = await tx.invoice.findUnique({ where: { id: invoiceId } });
-    if (!row) return; // invoice not linked to a user (already reported)
-
-    await tx.invoice.update({ where: { id: invoiceId }, data: { amountRefunded: charge.amount_refunded } });
-
-    // A full refund of the invoice that funded the current period withdraws its
-    // remaining credits. Premium status itself follows the subscription — cancel
-    // the subscription in Stripe to end access.
-    if (fullyRefunded && row.creditsGrantedAt && row.subscriptionId) {
-      const stale = await newerGrantExists(tx, row.subscriptionId, row.id, row.paidAt);
-      if (!stale) {
-        await tx.userProfile.updateMany({
-          where: { id: row.userId, isPremium: true },
-          data:  { availableCredits: 0 },
-        });
-      }
-    }
+    // Only ever upwards: an older partial-refund event must not undo a later full one.
+    await tx.invoice.updateMany({
+      where: { id: invoiceId, amountRefunded: { lt: charge.amount_refunded } },
+      data:  { amountRefunded: charge.amount_refunded },
+    });
   };
 }
 
 export async function prepareDispute(dispute: Stripe.Dispute): Promise<BillingWrite> {
-  const chargeId  = refId(dispute.charge);
-  const invoiceId = await invoiceIdForPaymentIntent(refId(dispute.payment_intent));
-  const invoice   = invoiceId
+  const chargeId        = refId(dispute.charge);
+  const paymentIntentId = refId(dispute.payment_intent);
+  const pass            = paymentIntentId ? await preparePassSync(paymentIntentId) : null;
+  const invoiceId       = pass ? null : await invoiceIdForPaymentIntent(paymentIntentId);
+  const invoice         = invoiceId
     ? await prisma.invoice.findUnique({ where: { id: invoiceId }, select: { userId: true } })
     : null;
 
   logEvent("stripe_dispute", { disputeId: dispute.id, status: dispute.status, reason: dispute.reason }, "warn");
 
   const data = {
-    userId:    invoice?.userId ?? null,
+    userId:    pass?.userId ?? invoice?.userId ?? null,
     invoiceId,
     chargeId:  chargeId ?? "",
     amount:    dispute.amount,
@@ -278,6 +303,7 @@ export async function prepareDispute(dispute: Stripe.Dispute): Promise<BillingWr
   };
 
   return async (tx) => {
+    await pass?.write(tx);
     await tx.dispute.upsert({ where: { id: dispute.id }, create: { id: dispute.id, ...data }, update: data });
   };
 }

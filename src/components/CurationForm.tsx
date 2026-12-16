@@ -36,6 +36,7 @@ import {
 import { AUTOCOMPLETE_FIELDS, readSelectedDestination } from "@/lib/placeSelection";
 import { readPlannerPrefill } from "@/lib/plannerLink";
 import LanguagePicker, { useItineraryLanguage } from "@/components/LanguagePicker";
+import { FREE_MAX_DAYS, PAID_MAX_DAYS } from "@/lib/plans";
 
 const LIBRARIES: ("places")[] = ["places"];
 
@@ -143,15 +144,15 @@ export default function CurationForm({ onGenerate, loading, credits }: CurationF
   const [transportMode, setTransportMode] = useState<"walking-transit" | "car-driver">("walking-transit");
   const [walkingTolerance, setWalkingTolerance] = useState<"strict" | "relaxed">("strict");
   const [isRegion, setIsRegion] = useState(false);
-  const [isPremium, setIsPremium] = useState(false);
+  const [maxDays, setMaxDays] = useState<number>(FREE_MAX_DAYS);
   const [language, setLanguage] = useItineraryLanguage();
   const localToday = useMemo(getLocalToday, []);
 
-  // Fetch premium status on mount to unlock 14-day calendar for subscribers
+  // The calendar allows longer trips to subscribers and pass holders (guests keep the free length).
   useEffect(() => {
     fetch("/api/user/profile")
       .then((r) => r.json())
-      .then((data) => { if (data.isPremium) setIsPremium(true); })
+      .then((data) => { if (typeof data.maxDays === "number") setMaxDays(data.maxDays); })
       .catch(() => {});
   }, []);
 
@@ -171,7 +172,7 @@ export default function CurationForm({ onGenerate, loading, credits }: CurationF
   // ?destination= pre-types the search box; with pid/lat/lng the destination is
   // already selected and the form opens at the next step. See src/lib/plannerLink.ts.
   useEffect(() => {
-    const prefill = readPlannerPrefill(window.location.search, getLocalToday(), 14);
+    const prefill = readPlannerPrefill(window.location.search, getLocalToday(), PAID_MAX_DAYS);
     if (!prefill) return;
     setInputValue(prefill.destination);
     if (!prefill.place) return;
@@ -269,8 +270,6 @@ export default function CurationForm({ onGenerate, loading, credits }: CurationF
       : val;
     setForm((f) => ({ ...f, returnDate: clamped }));
   }
-
-  const maxDays = isPremium ? 14 : 3;
 
   const duration = useMemo(
     () => computeDuration(form.departureDate ?? "", form.returnDate ?? "", maxDays),
@@ -425,11 +424,11 @@ export default function CurationForm({ onGenerate, loading, credits }: CurationF
             className="flex items-center justify-between gap-4 px-4 py-3 border border-t-0 border-ink/10 bg-paper-dark"
           >
             <p className="font-sans text-xs text-ink-light leading-snug">
-              You have <span className="text-ink font-medium">free credits</span> available &mdash; visit your{" "}
+              You have <span className="text-ink font-medium">trips</span> available &mdash; visit your{" "}
               <a href="/dashboard" className="text-burnt-orange hover:underline underline-offset-2 transition-colors">
                 Dashboard
               </a>{" "}
-              to see how many itineraries you have remaining.
+              to see how many are left.
             </p>
             <button
               type="button"
