@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db";
 import { BLOCKING_SUBSCRIPTION_STATUSES } from "@/lib/billing";
 import { freeCreditsRemaining, tombstoneKeyForEmail } from "@/lib/freeCredits";
 import { appBaseUrl } from "@/lib/appUrl";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import { checkoutRatelimit } from "@/lib/ratelimit";
 
 const PORTAL_URL = "/api/stripe/portal";
@@ -38,6 +39,11 @@ async function getOrCreateCustomerId(userId: string, email: string, existing: st
 }
 
 export async function POST() {
+  // First thing: while checkout is off nothing may reach Stripe or the database.
+  if (!CHECKOUT_ENABLED) {
+    return NextResponse.json({ error: "Premium is coming soon. Checkout is not available yet." }, { status: 503 });
+  }
+
   const user = await getCurrentUser({ checkRevoked: true });
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

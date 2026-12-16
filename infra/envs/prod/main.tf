@@ -2,8 +2,10 @@
 // rest; so far: DNS, the certificates and SES identity requested in S0, then the network, ECR, secrets,
 // ALB, ECS service and (S2 step 4) the WAF web ACL and CloudFront distribution.
 
+// At cutover (runbook: infra/README.md) flip this default to true and commit it, rather than passing
+// -var: a later apply without the flag would otherwise move the apex back to Vercel and undo the rest.
 variable "cutover" {
-  description = "Set true at cutover: autoscaling minimum becomes 2 tasks (also set the service desired count)."
+  description = "true: apex and www point to CloudFront, autoscaling minimum 2 tasks, cron schedules and alarms on, ALB deletion protection on."
   type        = bool
   default     = false
 }
@@ -33,10 +35,6 @@ locals {
   // Escape helper: Route 53 requires TXT values to be wrapped in quotes.
   q = "\""
 
-  // Mirror of the records served by Vercel DNS on 2026-12-13, so delegating the domain
-  // changes nothing. Vercel ALIAS records become A (apex) and CNAME (www, wildcard).
-  // Apex 76.76.21.21 is Vercel's anycast address; verified to serve the same deployment.
-  // Cutover (S4) UPSERTs the apex and www records to CloudFront.
   caa_values = [
     "0 issue ${local.q}amazon.com${local.q}",
     "0 issue ${local.q}amazontrust.com${local.q}",
@@ -47,22 +45,17 @@ locals {
     "0 issue ${local.q}letsencrypt.org${local.q}",
   ]
 
-  // ACM checks CAA on the name it validates. Names with no CAA of their own are covered by the
-  // wildcard CNAME to Vercel, so the lookup follows it to Vercel's side, where Amazon is not
-  // authorized (CAA_ERROR). An explicit CAA set on these names ends the wildcard match for them
-  // and the lookup finds the policy above. Not www: it has a CNAME of its own, and a name
-  // with a CNAME cannot also hold CAA. Side effect: these names no longer resolve to Vercel
-  // through the wildcard (staging and preview have no other record; origin gets one with the ALB; auth gets
-  // an alias record with the Cognito domain).
+  // ACM checks CAA on the name it validates. These names got an explicit CAA set while a wildcard CNAME to
+  // Vercel (now removed) covered every name without records of its own: the lookup followed it to Vercel's
+  // side, where Amazon is not authorized (CAA_ERROR). www has its CAA in gate_records below.
   caa_hosts = {
     for h in ["staging", "preview", "origin", "auth"] :
     "caa_${h}" => { name = h, type = "CAA", ttl = 3600, records = local.caa_values }
   }
 
   records = {
+    // Before cutover the apex still answers with Vercel's anycast address; edge_records replaces it.
     apex_a = { name = "@", type = "A", ttl = 60, records = ["76.76.21.21"] }
-    www    = { name = "www", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
-    wild   = { name = "*", type = "CNAME", ttl = 60, records = ["cname.vercel-dns-017.com"] }
 
     google_verify = { name = "@", type = "TXT", ttl = 300, records = ["google-site-verification=TEyp0as9jWroCkGRKsdW6g0nDAKt7uX-Fe5lvTub3sg"] }
     caa           = { name = "@", type = "CAA", ttl = 3600, records = local.caa_values }
@@ -74,21 +67,49 @@ locals {
   }
 }
 
+// Apex and www as aliases to the distribution, from cutover on. The apex A entry keeps the key apex_a on purpose:
+// Terraform then changes the existing record in place (one atomic Route 53 change), where a new resource would fail
+// with "record already exists" or race the delete of the old one.
+locals {
+  edge_records = {
+    for pair in setproduct(["@", "www"], ["A", "AAAA"]) :
+    "${pair[0] == "@" ? "apex" : pair[0]}_${lower(pair[1])}" => {
+      name  = pair[0]
+      type  = pair[1]
+      alias = { name = module.cloudfront.domain_name, zone_id = module.cloudfront.hosted_zone_id }
+    }
+    if var.cutover
+  }
+}
+
 module "dns" {
   source  = "../../modules/dns"
   domain  = var.domain
   comment = "TravalBee public zone (Terraform)"
-  records = merge(local.records, local.caa_hosts)
+  records = merge(local.records, local.caa_hosts, local.edge_records)
+
+  // www was a CNAME to Vercel. It becomes a CAA record in one atomic change (see the moved block below), which
+  // lets ACM validate www; the CloudFront certificate waits for it.
+  gate_records = {
+    www = { name = "www", type = "CAA", ttl = 3600, records = local.caa_values }
+  }
 }
 
-// CloudFront certificate (us-east-1).
+// Same Route 53 record, new resource address and type: without this Terraform would delete the CNAME and create the
+// CAA independently, and Route 53 refuses a CAA on a name that still has a CNAME.
+moved {
+  from = module.dns.aws_route53_record.this["www"]
+  to   = module.dns.aws_route53_record.gate["www"]
+}
+
+// CloudFront certificate (us-east-1). Changing the names replaces it: the new one is issued and put on the
+// distribution before the old one is deleted (create_before_destroy in the module). The www name is read from the
+// dns module's gate output so that ACM is asked only after the Vercel CNAME is gone.
 module "cert_cloudfront" {
-  source      = "../../modules/acm-certificate"
-  providers   = { aws = aws.us_east_1 }
-  domain_name = var.domain
-  // TODO(S4): www joins this certificate through a replacement certificate when www becomes an
-  // alias to CloudFront. Until then www is a CNAME to Vercel, whose side refuses Amazon's CAA check.
-  subject_alternative_names = ["preview.${var.domain}", "staging.${var.domain}"]
+  source                    = "../../modules/acm-certificate"
+  providers                 = { aws = aws.us_east_1 }
+  domain_name               = var.domain
+  subject_alternative_names = ["preview.${var.domain}", "staging.${var.domain}", module.dns.gate_record_names["www"]]
   zone_id                   = module.dns.zone_id
 }
 
@@ -103,7 +124,7 @@ module "cert_origin" {
 // to the origin, and AWS then requires the origin's certificate to match that host, so the ALB must also
 // present staging.<domain> and the others, not only origin.<domain>. ACM's DNS validation CNAMEs are the
 // same in every Region, so this certificate reuses the records cert_cloudfront already created.
-// TODO(S4): www joins here together with cert_cloudfront.
+// No www here: CloudFront redirects it at the edge, so the ALB never sees that Host.
 module "cert_viewer_hosts" {
   source                    = "../../modules/acm-certificate"
   domain_name               = var.domain
@@ -195,8 +216,7 @@ module "alb" {
   app_port             = 3000
   zone_id              = module.dns.zone_id
   origin_domain        = "origin.${var.domain}"
-  // Turn deletion protection on at cutover.
-  deletion_protection = false
+  deletion_protection  = var.cutover
   // Chosen by SNI for requests that arrive with a viewer Host (staging.<domain>, ...), see cert_viewer_hosts.
   additional_certificate_arns = [module.cert_viewer_hosts.arn]
 }
@@ -255,23 +275,16 @@ module "waf" {
   name      = "${local.project}-cloudfront"
 }
 
-// Before cutover the distribution serves only staging.<domain>. At cutover (cutover = true) the apex joins
-// the aliases (it is on the certificate). www is not on the certificate yet: it is a CNAME to Vercel, whose
-// CAA lookup refuses Amazon, so ACM could not validate it.
-// TODO(S4 cutover), none of it built yet:
-//   1. issue the replacement certificate that includes www (cert_cloudfront and cert_viewer_hosts) and add
-//      "www.${var.domain}" to the aliases below;
-//   2. in local.records replace apex_a and www by alias records to this distribution: add both names to
-//      alias_record_names, and drop apex_a/www (and the Vercel wildcard if nothing else needs it) from the
-//      dns module in the same apply, because an alias cannot share a name with a CNAME.
-// The staging record is the only one created now (A and AAAA; staging has nothing but a CAA record today).
+// Before cutover the distribution serves only staging.<domain>. At cutover (cutover = true) the apex and www join
+// the aliases (both are on the certificate) and get their alias records through the dns module (edge_records);
+// www only ever redirects to the apex (the module's viewer-request function).
 module "cloudfront" {
   source              = "../../modules/cloudfront"
   name                = local.project
   origin_domain       = "origin.${var.domain}"
   origin_verify_value = module.secrets.origin_verify_value
   certificate_arn     = module.cert_cloudfront.arn
-  aliases             = var.cutover ? [var.domain, "staging.${var.domain}"] : ["staging.${var.domain}"]
+  aliases             = var.cutover ? [var.domain, "www.${var.domain}", "staging.${var.domain}"] : ["staging.${var.domain}"]
   alias_record_names  = ["staging.${var.domain}"]
   zone_id             = module.dns.zone_id
   web_acl_arn         = module.waf.web_acl_arn

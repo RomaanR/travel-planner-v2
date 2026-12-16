@@ -1,3 +1,5 @@
 # Lambda source is hashed by Terraform (archive_file): keep LF on every OS so the hash is stable.
 infra/modules/cron-scheduler/src/** text eol=lf
 infra/modules/cognito/lambda/** text eol=lf
+# Uploaded verbatim by file(): same bytes from every OS, or every plan shows a change.
+infra/modules/cloudfront/www-redirect.js text eol=lf

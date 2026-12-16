@@ -8,6 +8,7 @@ import Link from "next/link";
 import { MapPin, Zap, Calendar, Bookmark } from "lucide-react";
 import BackButton from "@/components/BackButton";
 import DashboardRefresher from "@/components/DashboardRefresher";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import dynamicImport from "next/dynamic";
 import type { DestinationPin } from "@/components/WorldMap";
 import type { ItineraryResponse } from "@/types/itinerary";
@@ -169,12 +170,18 @@ export default async function DashboardPage() {
                     <div className="w-1.5 h-1.5 rounded-full bg-paper/40" />
                     <span className="micro-copy text-paper/40">Quota reached</span>
                   </div>
-                  <Link
-                    href="/pricing"
-                    className="inline-flex items-center gap-2 bg-paper text-ink micro-copy px-6 py-3 hover:bg-paper/90 transition-colors"
-                  >
-                    Upgrade to Premium &rarr;
-                  </Link>
+                  {CHECKOUT_ENABLED ? (
+                    <Link
+                      href="/pricing"
+                      className="inline-flex items-center gap-2 bg-paper text-ink micro-copy px-6 py-3 hover:bg-paper/90 transition-colors"
+                    >
+                      Upgrade to Premium &rarr;
+                    </Link>
+                  ) : (
+                    <button type="button" disabled className="bg-paper text-ink micro-copy px-6 py-3 opacity-50 cursor-not-allowed">
+                      Premium Coming Soon
+                    </button>
+                  )}
                 </>
               ) : (
                 <div className="inline-flex items-center gap-2 border border-emerald-accent/40 px-6 py-3">

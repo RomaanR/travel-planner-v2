@@ -56,6 +56,14 @@ resource "aws_route53_record" "validation" {
   ttl             = 300
   records         = [each.value.record]
   allow_overwrite = true
+
+  // A certificate replacement (new names) makes name and type unknown at plan time, which would replace these
+  // records although ACM's CNAME for a name never changes. Under create_before_destroy (inherited here from
+  // certificates that depend on this module) the replacement upserts the record and then deletes it again with the
+  // old object, and renewal silently breaks. Ignoring the two keeps it an in-place update.
+  lifecycle {
+    ignore_changes = [name, type]
+  }
 }
 
 resource "aws_acm_certificate_validation" "this" {

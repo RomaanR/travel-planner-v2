@@ -11,6 +11,7 @@ import Navbar from "@/components/Navbar";
 import Link from "next/link";
 import BackButton from "@/components/BackButton";
 import SiteFooter from "@/components/SiteFooter";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import { toast } from "sonner";
 
 const FREE_FEATURES = [
@@ -27,6 +28,9 @@ const PRO_FEATURES = [
   "Dedicated Concierge for personalised travel enquiries",
   "Advanced Transit (Car/Regional)",
 ];
+
+const CTA_CLASS =
+  "flex items-center justify-center gap-2 w-full text-center micro-copy bg-burnt-orange text-white px-6 py-3.5 transition-all hover:bg-burnt-orange/90 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-burnt-orange";
 
 function CancelledBanner() {
   const searchParams = useSearchParams();
@@ -153,25 +157,25 @@ export default function PricingPage() {
                 <Check size={13} strokeWidth={2} />
                 You&apos;re on Premium
               </div>
+            ) : !CHECKOUT_ENABLED ? (
+              <button type="button" disabled className={CTA_CLASS}>
+                Coming Soon
+              </button>
             ) : isSignedIn ? (
-              <button
-                onClick={handleUpgrade}
-                disabled={true}
-                className="flex items-center justify-center gap-2 w-full text-center micro-copy bg-burnt-orange text-white px-6 py-3.5 transition-all opacity-50 cursor-not-allowed"
-              >
+              <button onClick={handleUpgrade} disabled={loading} className={CTA_CLASS}>
                 {loading ? (
                   <>
                     <Loader2 size={13} className="animate-spin" />
                     Redirecting&hellip;
                   </>
                 ) : (
-                  "Coming Soon"
+                  "Upgrade to Premium"
                 )}
               </button>
             ) : (
               <SignInButton mode="modal">
-                <button disabled className="flex items-center justify-center w-full text-center micro-copy bg-burnt-orange text-white px-6 py-3.5 transition-all opacity-50 cursor-not-allowed">
-                  Coming Soon
+                <button className={CTA_CLASS}>
+                  Sign in to Upgrade
                 </button>
               </SignInButton>
             )}
