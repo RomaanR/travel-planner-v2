@@ -27,7 +27,9 @@ export type AuthFailureCode =
   | "CAPTCHA_FAILED"
   | "DISPOSABLE_EMAIL"
   | "UNAVAILABLE"
-  | "CSRF";
+  | "CSRF"
+  | "REAUTH_REQUIRED"
+  | "USERNAME_TAKEN";
 
 const STATUS: Record<AuthFailureCode, number> = {
   BAD_REQUEST: 400,
@@ -43,6 +45,8 @@ const STATUS: Record<AuthFailureCode, number> = {
   DISPOSABLE_EMAIL: 400,
   UNAVAILABLE: 503,
   CSRF: 403,
+  REAUTH_REQUIRED: 401,
+  USERNAME_TAKEN: 409,
 };
 
 const MESSAGES: Record<AuthFailureCode, string> = {
@@ -59,6 +63,8 @@ const MESSAGES: Record<AuthFailureCode, string> = {
   DISPOSABLE_EMAIL: "Please use a permanent email address.",
   UNAVAILABLE: "Sign-in is temporarily unavailable. Please try again shortly.",
   CSRF: "That request could not be completed.",
+  REAUTH_REQUIRED: "Please sign in again to confirm this request.",
+  USERNAME_TAKEN: "That username is taken. Please choose another.",
 };
 
 export type BaseDeps = { env: AuthEnv; log: AuthLogger };

@@ -3468,3 +3468,17 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 - **Subscription months** are computed when asked (no cron): a monthly period is one window, an annual one is cut monthly from its start. Plan trips also need a paid invoice for the current period; unpaid, `past_due` or refunded means 0, with no carry-over.
 - **Local test switch:** `NEXT_PUBLIC_CHECKOUT_TEST=true` (development builds and `sk_test_` keys only).
 
+---
+
+#### December 16, 2026 — Sign-up details and profile
+
+**Status:** built and unit-tested; not deployed, never run against a real database, Cognito or Redis. **Apply [`docs/sql/2026-12-account-profile.sql`](docs/sql/2026-12-account-profile.sql) BEFORE MERGING to `main`** (a merge deploys automatically).
+
+- **Sign-up** asks for first and last name, username, email, password twice, acceptance of Terms and Privacy, and optionally mobile, country and marketing email (unticked). Sign-in is unchanged: email and password. The username is display only.
+- **Table `AccountProfile`** (keyed by the Cognito `sub`, no relation to `UserProfile`). A row means the profile is complete. Usernames are unique ignoring case (`usernameKey`). Without the table, generation, billing and sign-in are unaffected; the profile API answers 503 and account deletion still works.
+- **Nothing is stored before the email is verified.** The details stay in browser memory and are posted after confirm and sign-in (`src/components/account/signupDraft.ts`). `/api/auth/sign-up` is unchanged.
+- **`/welcome`** asks Google users and existing accounts once. `ProfileGate` (in the root layout) sends them there; it fails open and leaves account, legal, shared and itinerary pages alone.
+- **`/account`** edits the details and changes the password (not for Google-only accounts, `cognito:username` starting `Google_`). A password change ends other sessions and re-issues this one (`src/lib/account/passwordHandler.ts`).
+- **API:** `POST /api/account/username-availability` (public, 30 per 10 min per IP), `GET|POST|PUT /api/account/profile` (writes 20 per hour per user), `POST /api/account/password` (5 per 15 min per user). All limiters fail closed.
+- **Rules:** `src/lib/account/profileRules.ts` (shared with the forms) and `usernamePolicy.ts` (reserved and offensive names, server only). Legal text versions are in `src/lib/legal.ts`; change them with the wording.
+- **Privacy:** personal data is never logged; `/account` and `/welcome` are network-only in the service worker; deleting an account removes the row.

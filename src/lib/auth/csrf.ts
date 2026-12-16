@@ -78,7 +78,10 @@ export function sanitizeReturnTo(path: string | null | undefined): string {
   if (/[\x00-\x1F\x7F\\]/.test(path)) return "/";
   try {
     // Resolving against a dummy origin must not change the origin.
-    if (new URL(path, "http://relative.invalid").origin !== "http://relative.invalid") return "/";
+    const url = new URL(path, "http://relative.invalid");
+    if (url.origin !== "http://relative.invalid") return "/";
+    // Dot segments can collapse into a leading "//" (e.g. "/..//host"), which reads as another host.
+    if (url.pathname.startsWith("//")) return "/";
   } catch {
     return "/";
   }

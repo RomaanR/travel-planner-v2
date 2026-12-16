@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
+import { PRIVACY_VERSION } from "@/lib/legal";
+import { formatTripDate } from "@/lib/plans";
 
 export const metadata: Metadata = {
   title: "Privacy Policy",
@@ -23,7 +25,7 @@ export default function PrivacyPage() {
           <div className="space-y-8 font-sans text-sm text-ink-light leading-relaxed">
 
             <p>
-              <strong className="text-ink">Last updated: 16 December 2026</strong>
+              <strong className="text-ink">Last updated: {formatTripDate(PRIVACY_VERSION)}</strong>
             </p>
 
             <p>
@@ -65,7 +67,16 @@ export default function PrivacyPage() {
                     <li>Email address (provided through our sign-in provider)</li>
                     <li>A unique account identifier</li>
                     <li>If you choose to sign in with Google, your name and profile photo as returned by Google</li>
+                    <li>Your first and last name and the username you choose</li>
+                    <li>Optionally, your mobile number (we do not send it a verification message) and your country</li>
+                    <li>A record of the versions of the Terms and this policy you accepted, and when</li>
+                    <li>Whether you asked to receive marketing email, and when you last gave or withdrew that consent</li>
                   </ul>
+                  <p className="mt-2">
+                    You can see and edit your name, username, mobile number, country and email
+                    preference on your{" "}
+                    <Link href="/account" className="text-emerald-accent hover:text-ink transition-colors">account page</Link>.
+                  </p>
                 </div>
 
                 <div>
@@ -150,8 +161,10 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Consent</strong> &mdash;
-                  where we rely on consent (e.g., optional analytics), you may withdraw it at
-                  any time without affecting the lawfulness of processing before withdrawal.
+                  where we rely on consent (e.g., marketing email, which is off unless you turn
+                  it on, or optional analytics), you may withdraw it at any time without
+                  affecting the lawfulness of processing before withdrawal. You can withdraw
+                  marketing consent on your account page.
                 </li>
               </ul>
             </section>
@@ -165,6 +178,8 @@ export default function PrivacyPage() {
                 <li>To generate personalised travel itineraries based on your stated preferences</li>
                 <li>To save and retrieve your itineraries when you are signed in</li>
                 <li>To authenticate your identity and manage your account session</li>
+                <li>To address you by name, show your username on your account, and contact you about your account</li>
+                <li>To send you travel ideas and offers by email, only if you asked for them</li>
                 <li>To enforce fair-use limits and prevent abuse of the service</li>
                 <li>To monitor service health, fix errors, and improve quality</li>
                 <li>To display anonymised analytics about overall usage trends</li>
@@ -242,8 +257,9 @@ export default function PrivacyPage() {
               <ul className="list-disc pl-5 space-y-2">
                 <li>
                   <strong className="text-ink">Account &amp; itinerary data:</strong>{" "}
-                  retained for as long as your account is active. If you request deletion of
-                  your account, your sign-in account, profile and saved itineraries will be
+                  retained for as long as your account is active. If you delete or request deletion of
+                  your account, your sign-in account, profile (including your name, username,
+                  mobile number, country and consent records) and saved itineraries will be
                   permanently removed within{" "}
                   <strong className="text-ink">30 days</strong>. Some records are kept, as
                   described in the points below.
@@ -334,7 +350,9 @@ export default function PrivacyPage() {
                 <div>
                   <p className="font-semibold text-ink">Right to Rectification</p>
                   <p>
-                    You can ask us to correct any inaccurate personal data we hold about you.
+                    You can correct your name, username, mobile number, country and email
+                    preference on your account page, or ask us to correct any other inaccurate
+                    personal data we hold about you.
                   </p>
                 </div>
                 <div>

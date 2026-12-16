@@ -167,7 +167,7 @@ test("allowedRequestHost / allowedRequestOrigin use the Host header against the 
 test("sanitizeReturnTo: only same-origin relative paths", () => {
   const bad = ["//evil.com", "/\\evil.com", "https://x.com/", "http://x.com", "javascript:alert(1)", "/ok\r\nSet-Cookie: a=b", "/a\nb",
     "/a\tb", "/\t/evil.com", "", "evil.com", "ftp://x", "\\\\evil.com", "/a\\b", "/\u0000", " /x", "x/y", "/".padEnd(3000, "a")];
-  for (const p of bad) assert.equal(sanitizeReturnTo(p), "/", JSON.stringify(p).slice(0, 40));
+  for (const p of [...bad, "/..//evil.com", "/a/..//evil.com", "/%2e%2e//evil.com"]) assert.equal(sanitizeReturnTo(p), "/", JSON.stringify(p).slice(0, 40));
   for (const p of [null, undefined, 42, {}]) assert.equal(sanitizeReturnTo(p), "/");
   for (const p of ["/", "/trips", "/trips/abc-123", "/itinerary?id=1&x=%2F%2Fevil.com", "/plan#top", "/a/b/c?d=e"]) {
     assert.equal(sanitizeReturnTo(p), p, p);

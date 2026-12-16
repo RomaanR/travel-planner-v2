@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import Navbar from "@/components/Navbar";
 import BackButton from "@/components/BackButton";
+import { TERMS_VERSION } from "@/lib/legal";
+import { formatTripDate } from "@/lib/plans";
 
 export const metadata: Metadata = {
   title: "Terms of Service",
@@ -23,11 +25,7 @@ export default function TermsPage() {
           <div className="space-y-8 font-sans text-sm text-ink-light leading-relaxed">
             <p>
               <strong className="text-ink">Last updated:</strong>{" "}
-              {new Date().toLocaleDateString("en-US", {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              })}
+              {formatTripDate(TERMS_VERSION)}
             </p>
 
             <p>
@@ -91,6 +89,11 @@ export default function TermsPage() {
                 account credentials and for all activity that occurs under your
                 account. You must be at least 16 years old (or 13 outside the
                 EEA) to use the Service.
+              </p>
+              <p className="mt-3">
+                We ask for your name and a username. The details you give must be your
+                own. We may refuse or change a username that is offensive, misleading or
+                impersonates another person or TravalBee.
               </p>
             </section>
 

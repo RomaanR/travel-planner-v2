@@ -5,6 +5,12 @@ import type { FormEvent, InputHTMLAttributes, KeyboardEvent as ReactKeyboardEven
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { Check, Loader2, X } from "lucide-react";
+import { toast } from "sonner";
+import { afterPress } from "@/components/account/afterPress";
+import { ContactFields, MarketingField, NameFields, TermsField, TextField, focusField, useProfileForm } from "@/components/account/ProfileFields";
+import { PROFILE_FIELD_ORDER, emptyDraft, firstInvalid } from "@/components/account/profileForm";
+import { saveSignupDetails } from "@/components/account/signupDraft";
+import type { SignupDraft } from "@/components/account/signupDraft";
 import Turnstile, { TURNSTILE_SITE_KEY } from "./Turnstile";
 import type { TurnstileHandle } from "./Turnstile";
 import {
@@ -17,6 +23,7 @@ import {
   googleStartUrl,
   initialFlowState,
   isCodeComplete,
+  isPlausibleEmail,
   messageForCode,
   normalizeEmail,
 } from "./authFlow";
@@ -98,7 +105,10 @@ const TITLES: Record<Exclude<AuthStep, "done">, { kicker: string; title: string 
   reset: { kicker: "Reset Password", title: "Choose a new password." },
 };
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
+
+// Screen order of the sign-up step, for focusing the first problem.
+const SIGN_UP_ORDER = ["firstName", "lastName", "username", "email", "password", "confirmPassword", ...PROFILE_FIELD_ORDER.slice(3)];
 
 // ── Dialog ────────────────────────────────────────────────────────────────────
 
@@ -118,7 +128,21 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
   const titleId = useId();
   const hintId = useId();
 
+  // Sign-up details live in memory for as long as this dialog does (signupDraft.ts).
+  const signUp = useProfileForm({ initial: () => emptyDraft(), create: true });
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [accountErrors, setAccountErrors] = useState<Partial<Record<string, string>>>({});
+  const [checking, setChecking] = useState(false);
+  const draftRef = useRef<SignupDraft | null>(null);
+  const confirmedEmailRef = useRef<string | null>(null);
+  const openRef = useRef(true);
+
   useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    openRef.current = true;
+    return () => { openRef.current = false; };
+  }, []);
 
   const handleClose = useCallback(() => {
     dispatch({ type: "CLOSE" }); // drops the password and every other field
@@ -149,9 +173,16 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
   useEffect(() => {
     if (!mounted) return;
     setToken(null);
+    setConfirmPassword("");
+    setAccountErrors({});
     const target = panelRef.current?.querySelector<HTMLElement>("[data-autofocus]");
     (target ?? panelRef.current)?.focus();
   }, [step, mounted]);
+
+  // The sign-up form is long: bring a new error message into view.
+  useEffect(() => {
+    if (state.error && panelRef.current) panelRef.current.scrollTop = 0;
+  }, [state.error]);
 
   // iOS Safari restores the page from the back/forward cache after a Google round trip.
   useEffect(() => {
@@ -197,6 +228,10 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
       dispatch({ type: "FAIL", code: res.code });
       return res.code;
     }
+    // Before the app hears of the sign-in, so the profile gate finds the profile already there.
+    const saved = await saveSignupDetails(draftRef.current, confirmedEmailRef.current, res.user);
+    draftRef.current = null;
+    if (saved === "failed") toast.error("Details Not Saved", { description: "You are signed in. Please complete your profile to save them." });
     dispatch({ type: "SIGNED_IN" });
     await onSignedIn();
     return null;
@@ -209,17 +244,29 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
     await finishSignIn(state.password);
   }
 
+  function checkAccountFields(): Partial<Record<string, string>> {
+    const found: Partial<Record<string, string>> = {};
+    if (!isPlausibleEmail(email)) found.email = "Enter a valid email address.";
+    if (!checkPassword(state.password).valid || state.password.length > 128) found.password = messageForCode("INVALID_PASSWORD");
+    if (confirmPassword !== state.password) found.confirmPassword = "The passwords do not match.";
+    return found;
+  }
+
   async function onSignUp(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
-    if (!checkPassword(state.password).valid) {
-      dispatch({ type: "FAIL", code: "INVALID_PASSWORD" });
-      return;
-    }
+    if (busy || checking) return;
+    setChecking(true);
+    const account = checkAccountFields();
+    setAccountErrors(account);
+    const invalid = firstInvalid({ ...(await signUp.validate()), ...account }, SIGN_UP_ORDER);
+    setChecking(false);
+    if (!openRef.current) return; // closed while the username was being checked
+    if (invalid) return focusField("auth", invalid);
     dispatch({ type: "SUBMIT" });
     const res = await authFetch("/api/auth/sign-up", { email, password: state.password, turnstileToken: token ?? undefined });
     turnstileRef.current?.reset();
     if (!res.ok) return dispatch({ type: "FAIL", code: res.code });
+    draftRef.current = { email, values: signUp.values };
     setCooldownUntil(Date.now() + CODE_RESEND_COOLDOWN_MS);
     setNow(Date.now());
     dispatch({ type: "SIGN_UP_OK" });
@@ -232,6 +279,7 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
     dispatch({ type: "SUBMIT" });
     const res = await authFetch("/api/auth/confirm", { email, code: state.code.trim() });
     if (!res.ok) return dispatch({ type: "FAIL", code: res.code });
+    confirmedEmailRef.current = email;
     if (!state.password) return dispatch({ type: "GO", step: "sign-in", notice: NOTICES.verifiedSignIn });
     dispatch({ type: "CONFIRM_OK" });
     const failed = await finishSignIn(state.password);
@@ -290,6 +338,7 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
     );
 
   const heading = step === "done" ? null : TITLES[step];
+  const locked = busy || checking; // sign-up step: also while the username is being checked
 
   function renderStep(): ReactNode {
     switch (step) {
@@ -344,27 +393,30 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
 
       case "sign-up":
         return (
-          <form onSubmit={onSignUp}>
-            <Field id="auth-email" label="Email" type="email" name="email" autoComplete="email" inputMode="email" required
-              data-autofocus disabled={busy} value={state.email}
-              onChange={(e) => dispatch({ type: "FIELD", field: "email", value: e.target.value })} />
-            <Field id="auth-new-password" label="Password" type="password" name="new-password" autoComplete="new-password" required
-              aria-describedby={hintId} disabled={busy} value={state.password}
-              onChange={(e) => dispatch({ type: "FIELD", field: "password", value: e.target.value })} />
+          <form onSubmit={onSignUp} noValidate>
+            <NameFields form={signUp} prefix="auth" disabled={locked} autoFocusFirst />
+            {/* "username" so password managers save the address, which is what people sign in with. */}
+            <TextField id="auth-email" label="Email" type="email" name="email" autoComplete="username" inputMode="email" required
+              disabled={locked} value={state.email} error={accountErrors.email}
+              onChange={(e) => { dispatch({ type: "FIELD", field: "email", value: e.target.value }); setAccountErrors((x) => ({ ...x, email: undefined })); }} />
+            <TextField id="auth-password" label="Password" type="password" name="new-password" autoComplete="new-password" required
+              aria-describedby={hintId} disabled={locked} value={state.password} error={accountErrors.password}
+              onChange={(e) => { dispatch({ type: "FIELD", field: "password", value: e.target.value }); setAccountErrors((x) => ({ ...x, password: undefined })); }} />
             <PasswordHint id={hintId} password={state.password} />
+            <TextField id="auth-confirmPassword" label="Confirm password" type="password" name="confirm-password" autoComplete="new-password" required
+              disabled={locked} value={confirmPassword} error={accountErrors.confirmPassword}
+              onChange={(e) => { setConfirmPassword(e.target.value); setAccountErrors((x) => ({ ...x, confirmPassword: undefined })); }}
+              onBlur={() => afterPress(() => { if (confirmPassword && confirmPassword !== state.password) setAccountErrors((x) => ({ ...x, confirmPassword: "The passwords do not match." })); })} />
+            <ContactFields form={signUp} prefix="auth" disabled={locked} />
+            <MarketingField form={signUp} prefix="auth" disabled={locked} />
+            <TermsField form={signUp} prefix="auth" disabled={locked} />
             <Turnstile key="ts-sign-up" ref={turnstileRef} onToken={setToken} onError={() => dispatch({ type: "FAIL", code: "CAPTCHA_FAILED" })} />
-            <button type="submit" disabled={busy || !captchaReady} className={`${PRIMARY_CLS} mt-2`}>
+            <button type="submit" disabled={locked || !captchaReady} className={`${PRIMARY_CLS} mt-2`}>
               {submitLabel("Create Account", "Creating…")}
             </button>
-            <p className="font-sans text-xs text-ink-light text-center mt-4 leading-relaxed">
-              By continuing you agree to our{" "}
-              <a href="/terms" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-burnt-orange">Terms</a>{" "}
-              and{" "}
-              <a href="/privacy" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-burnt-orange">Privacy Policy</a>.
-            </p>
             <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
-              <button type="button" onClick={() => go("sign-in")} disabled={busy} className={LINK_CLS}>I have an account</button>
-              <button type="button" onClick={() => go("choose")} disabled={busy} className={LINK_CLS}>Other options</button>
+              <button type="button" onClick={() => go("sign-in")} disabled={locked} className={LINK_CLS}>I have an account</button>
+              <button type="button" onClick={() => go("choose")} disabled={locked} className={LINK_CLS}>Other options</button>
             </div>
           </form>
         );
@@ -451,7 +503,8 @@ export default function AuthDialog({ returnTo, initialStep, initialError, onClos
       transition={{ duration: 0.2 }}
       className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto"
       style={{ backgroundColor: "rgba(10,10,10,0.45)" }}
-      onClick={(e) => { if (e.target === e.currentTarget && !busy) handleClose(); }}
+      // A stray click must not throw away a half-filled sign-up, or the code step that follows it.
+      onClick={(e) => { if (e.target === e.currentTarget && !busy && step !== "sign-up" && step !== "code") handleClose(); }}
     >
       <motion.div
         ref={panelRef}

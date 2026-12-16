@@ -27,6 +27,9 @@ export type MiddlewareDecision =
  * "sign out everywhere") and sets nothing on the response.
  */
 export const SIGN_OUT_PATH = "/api/auth/sign-out";
+/** The password change issues (or clears) the session cookies itself, for the same reason. */
+export const PASSWORD_PATH = "/api/account/password";
+const OWN_COOKIE_PATHS = new Set([SIGN_OUT_PATH, PASSWORD_PATH]);
 
 export type MiddlewareInput = {
   contentLength: string | null;
@@ -53,7 +56,7 @@ export async function decideMiddleware(input: MiddlewareInput): Promise<Middlewa
     });
     return {
       action: "next",
-      setCookies: input.pathname === SIGN_OUT_PATH ? [] : session.setCookies,
+      setCookies: OWN_COOKIE_PATHS.has(input.pathname ?? "") ? [] : session.setCookies,
       ...(session.requestCookieHeader !== undefined ? { requestCookieHeader: session.requestCookieHeader } : {}),
     };
   } catch (err) {
