@@ -200,13 +200,13 @@ test("deleteUserData: Stripe not configured (paused) is never called and does no
 
 // ── save token ────────────────────────────────────────────────────────────────
 
-test("saveToken: signs with ITINERARY_SIGNING_SECRET only, never derives a key from CLERK_SECRET_KEY", async () => {
+test("saveToken: signs with ITINERARY_SIGNING_SECRET only, never derives a key from another secret", async () => {
   const { createSaveToken, readSaveToken } = await import("../src/lib/saveToken.ts");
   const itinerary = { destination: "Lisbon", days: [{ day: 1 }] };
-  const saved = { s: process.env.ITINERARY_SIGNING_SECRET, c: process.env.CLERK_SECRET_KEY };
+  const saved = { s: process.env.ITINERARY_SIGNING_SECRET, c: process.env.COGNITO_CLIENT_SECRET };
   try {
     delete process.env.ITINERARY_SIGNING_SECRET;
-    process.env.CLERK_SECRET_KEY = "sk_test_would_have_been_the_fallback";
+    process.env.COGNITO_CLIENT_SECRET = "would-have-been-the-fallback";
     assert.throws(() => createSaveToken(itinerary, {}), /ITINERARY_SIGNING_SECRET/);
     assert.throws(() => readSaveToken("a.b"), /ITINERARY_SIGNING_SECRET/, "verifying also needs the key, as before");
 
@@ -216,7 +216,7 @@ test("saveToken: signs with ITINERARY_SIGNING_SECRET only, never derives a key f
     process.env.ITINERARY_SIGNING_SECRET = "another-secret";
     assert.equal(readSaveToken(token), null, "a different key does not verify");
   } finally {
-    for (const [k, v] of [["ITINERARY_SIGNING_SECRET", saved.s], ["CLERK_SECRET_KEY", saved.c]]) {
+    for (const [k, v] of [["ITINERARY_SIGNING_SECRET", saved.s], ["COGNITO_CLIENT_SECRET", saved.c]]) {
       if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
   }

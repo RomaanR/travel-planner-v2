@@ -1,5 +1,5 @@
-// Guards for the server-side Clerk -> Cognito swap: none of the swapped server files may import Clerk,
-// the admin gate goes through the facade's isAdmin, and the facade exposes auth_time for re-authentication.
+// Guards for the server-side auth wiring: nothing brings Clerk back, the admin gate goes through the
+// facade's isAdmin, spend routes check revocation, and the facade exposes auth_time for re-authentication.
 // Run: node --test scripts/test-auth-server-guards.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,54 +15,24 @@ const token2 = await makeToken();
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const read = (rel) => readFileSync(path.join(ROOT, rel), "utf8");
 
-/** Every server-side file this migration step moved off Clerk. */
-const SWAPPED = [
-  "src/app/actions/saveTrip.ts",
-  "src/app/admin/metrics/page.tsx",
-  "src/app/api/generations/[id]/route.ts",
-  "src/app/api/itinerary-stream/route.ts",
-  "src/app/api/stripe/checkout/route.ts",
-  "src/app/api/stripe/portal/route.ts",
-  "src/app/api/trips/route.ts",
-  "src/app/api/trips/[id]/route.ts",
-  "src/app/api/user/profile/route.ts",
-  "src/app/api/account/delete/route.ts",
-  "src/app/curate/page.tsx",
-  "src/app/dashboard/page.tsx",
-  "src/app/stream-test/layout.tsx",
-  "src/app/trips/page.tsx",
-  "src/app/trips/[id]/page.tsx",
-  "src/lib/credits.ts",
-  "src/lib/freeCredits.ts",
-  "src/lib/accountDeletion.ts",
-  "src/lib/accountDeletionCore.ts",
-  "src/lib/account/deleteAccountHandler.ts",
-  "src/lib/saveToken.ts",
-  "src/app/api/cron/cleanup/route.ts",
-];
+// Clerk (and svix, used only for its webhook) was removed when Cognito replaced it.
+const REMOVED = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*["'](?:@clerk\/|svix(?=["'/]))/;
 
-test("swapped server files do not import Clerk", () => {
-  for (const rel of SWAPPED) {
-    assert.doesNotMatch(read(rel), /@clerk/, `${rel} still mentions @clerk`);
-  }
+test("nothing under src/ imports @clerk or svix", () => {
+  const offenders = readdirSync(path.join(ROOT, "src"), { recursive: true })
+    .map((rel) => `src/${rel.replaceAll("\\", "/")}`)
+    .filter((rel) => /\.(?:[cm]?js|tsx?)$/.test(rel) && REMOVED.test(read(rel)));
+  assert.deepEqual(offenders, []);
 });
 
-test("no server-side file under src/ imports Clerk except the webhook and the client/edge files owned by other steps", () => {
-  const allowed = new Set([
-    "src/app/api/webhooks/clerk/route.ts",
-    "src/lib/auth-client.tsx", "src/app/layout.tsx", "src/app/itinerary/page.tsx", "src/app/pricing/page.tsx",
-    "src/app/sw.ts", "src/middleware.ts",
-  ]);
-  const offenders = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
-      const rel = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) walk(rel);
-      else if (/\.(ts|tsx)$/.test(entry.name) && !rel.startsWith("src/components/") && !allowed.has(rel) && /from\s+["']@clerk/.test(read(rel))) offenders.push(rel);
-    }
-  };
-  walk("src");
-  assert.deepEqual(offenders, []);
+test("package.json depends on neither @clerk nor svix", () => {
+  const pkg = JSON.parse(read("package.json"));
+  const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  assert.deepEqual(names.filter((n) => n.startsWith("@clerk/") || n === "svix"), []);
+});
+
+test("the Content-Security-Policy allows no Clerk host", () => {
+  assert.doesNotMatch(read("next.config.mjs"), /clerk/i);
 });
 
 test("admin pages gate on the facade's isAdmin, not an inline ADMIN_USER_ID comparison", () => {
@@ -104,4 +74,16 @@ test("facade: SessionUser carries auth_time (needed for Google re-authentication
   const without = await userFromCookies((n) => (n === "__Host-tb-id" ? token2 : undefined), opts);
   assert.ok(without);
   assert.equal("authTime" in without, false);
+});
+
+// Upstash's limiter analytics keeps every caller's id, IP or email hash with no expiry, which the
+// privacy page does not allow for.
+test("no rate limiter records its callers", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/lib/ratelimit.ts", import.meta.url), "utf8");
+  const limiters = source.match(/new Ratelimit\(\{/g) ?? [];
+  assert.ok(limiters.length > 0);
+  assert.equal((source.match(/analytics:\s*false/g) ?? []).length, limiters.length);
+  const privacy = readFileSync(new URL("../src/app/privacy/page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(privacy, /security check records|record of those security checks/i);
 });

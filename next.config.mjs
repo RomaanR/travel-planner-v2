@@ -11,12 +11,12 @@ const withSerwistConfig = withSerwist({
 // "Content-Security-Policy" to enforce it.
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://js.stripe.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.travalbee.com https://challenges.cloudflare.com",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://maps.googleapis.com https://js.stripe.com https://challenges.cloudflare.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  "img-src 'self' data: blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com https://images.unsplash.com https://img.clerk.com",
-  "connect-src 'self' https://maps.googleapis.com https://*.clerk.accounts.dev https://*.clerk.com https://clerk.travalbee.com https://api.stripe.com",
-  "frame-src https://js.stripe.com https://challenges.cloudflare.com https://*.clerk.accounts.dev https://clerk.travalbee.com",
+  "img-src 'self' data: blob: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com https://images.unsplash.com",
+  "connect-src 'self' https://maps.googleapis.com https://api.stripe.com",
+  "frame-src https://js.stripe.com https://challenges.cloudflare.com",
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
   "base-uri 'self'",

@@ -41,15 +41,13 @@ We generate everything — activities, meals, hotel recommendations, map coordin
 | Icons | Lucide React | — |
 | Maps | `@react-google-maps/api` | Places Autocomplete + GoogleMap + Marker + Polyline |
 | AI | `@anthropic-ai/sdk` | Model: `claude-sonnet-4-6`, max_tokens: `8192` |
-| Auth | **`@clerk/nextjs@6`** | **v6 only — v7 requires Next.js 15, incompatible** |
+| Auth | **Amazon Cognito** + `jose` | Own sign-in forms, HttpOnly cookie session; see section 18 |
 | ORM | **Prisma 7 + Supabase (PostgreSQL)** | Dual connection URLs (pooled + direct) |
 | Validation | **Zod** | Schema on all API POST bodies; `z.infer<>` for types |
 | PWA | **`@serwist/next` + `serwist`** | Service worker, offline caching, installable |
 | Rate Limiting | **`@upstash/redis` + `@upstash/ratelimit`** | `slidingWindow(10, "1 h")` per userId |
 | Notifications | **`sonner`** | Branded toast layer — loading → success → error |
 | Affiliate | **Booking.com** | AID `4013143`, `createAffiliateUrl()` in `src/lib/affiliate.ts` |
-
-> **Clerk version lock:** Always install `@clerk/nextjs@6`, never `@clerk/nextjs@7+`. Clerk v7 requires Next.js 15. The v6 API uses `<SignedIn>/<SignedOut>` — `<Show>` is v7-only and must **never** be used.
 
 ---
 
@@ -145,16 +143,23 @@ NEXT_PUBLIC_GOOGLE_MAPS_API_KEY=         # Google Cloud → Maps JavaScript API 
 MAPS_SERVER_KEY=                         # Google Cloud → Places API only, Application restrictions: None
                                          # Used in: src/app/api/itinerary/route.ts + src/lib/getPlacePhoto.ts
 
-# Clerk Auth
-NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=       # dashboard.clerk.com → API Keys
-CLERK_SECRET_KEY=                        # dashboard.clerk.com → API Keys
+# Auth (Amazon Cognito; values come from Terraform, see docs/aws-infra-requirements.md)
+COGNITO_REGION=                          # us-east-2
+COGNITO_USER_POOL_ID=
+COGNITO_CLIENT_ID=
+COGNITO_CLIENT_SECRET=                   # secret; locally: terraform output -raw cognito_dev_client_secret
+COGNITO_DOMAIN=                          # host only, e.g. auth.travalbee.com
+AUTH_ALLOWED_HOSTS=                      # comma list of host[:port] trusted for redirects and Origin checks
+EMAIL_HASH_PEPPER=                       # secret; keys the deleted-account email hash
+TURNSTILE_SECRET_KEY=                    # Cloudflare Turnstile (required in production)
+NEXT_PUBLIC_TURNSTILE_SITE_KEY=          # public, inlined at build time
 
 # Database (Supabase)
 DATABASE_URL=                            # Supabase → Project Settings → Database → Connection string (port 6543, PgBouncer pooled)
 DIRECT_URL=                              # Supabase → Project Settings → Database → Connection string (port 5432, direct — required by Prisma)
 
 # Admin Dashboard
-ADMIN_USER_ID=                           # Clerk userId of the business owner
+ADMIN_USER_ID=                           # Cognito sub of the business owner
                                          # Must be trimmed — no trailing whitespace. Controls access to /admin/metrics.
 
 # Cron Job Security
@@ -166,21 +171,9 @@ UPSTASH_REDIS_REST_URL=                  # Upstash Console → Redis → REST AP
 UPSTASH_REDIS_REST_TOKEN=                # Upstash Console → Redis → REST API → Token
 ```
 
-> **Clerk keyless mode:** If `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` is absent, `<ClerkProvider>` is skipped entirely (conditional in `layout.tsx`). The app renders and builds correctly without Clerk keys.
-
 > **Supabase dual URLs:** `DATABASE_URL` uses PgBouncer (port 6543) for runtime queries. `DIRECT_URL` uses a direct connection (port 5432) required by Prisma for schema introspection and `db push`. Both must be set in `.env.local`.
 
 > **Google key split:** `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` is exposed to the browser — restrict it by HTTP referrer in Google Cloud Console. `MAPS_SERVER_KEY` is never sent to the client and has no referrer restriction (server-side fetch has no referrer header).
-
-### Removed / Deprecated
-
-The following Clerk redirect env vars are **not** needed (modal sign-in, no dedicated sign-in/sign-up pages):
-```
-NEXT_PUBLIC_CLERK_SIGN_IN_URL        ← not used
-NEXT_PUBLIC_CLERK_SIGN_UP_URL        ← not used
-NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL  ← not used
-NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL  ← not used
-```
 
 ---
 
@@ -189,7 +182,7 @@ NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL  ← not used
 ```
 src/
 ├── app/
-│   ├── layout.tsx              # Root layout — fonts, conditional ClerkProvider, body bg-paper, appleWebApp metadata
+│   ├── layout.tsx              # Root layout — fonts, AuthProvider, body bg-paper, appleWebApp metadata
 │   ├── page.tsx                # Landing page (CurationForm) — force-dynamic
 │   ├── not-found.tsx           # Custom 404 — Seek Wander aesthetic — force-dynamic
 │   ├── globals.css             # Base styles, CSS custom properties, @media print resets
@@ -199,7 +192,7 @@ src/
 │   │   ├── itinerary/
 │   │   │   └── route.ts        # POST — Zod validation → Rate limit → AI generation → PlaceCache enrichment → Haversine transit → CostLog
 │   │   ├── trips/
-│   │   │   └── route.ts        # GET — Clerk auth → prisma.trip.findMany → photoUrl serialisation
+│   │   │   └── route.ts        # GET — auth() → prisma.trip.findMany → photoUrl serialisation
 │   │   └── cron/
 │   │       └── cleanup/
 │   │           └── route.ts    # GET — Vercel Cron: deletes PlaceCache rows with updatedAt > 14 days (CRON_SECRET auth)
@@ -217,14 +210,14 @@ src/
 │           └── page.tsx        # Server component — dynamic saved trip viewer (/trips/[id]) + PDF export
 ├── components/
 │   ├── Navbar.tsx              # Fixed nav — wordmark + /public/icon-192x192.png logo, MY TRIPS link, dynamic NavbarAuth
-│   ├── NavbarAuth.tsx          # Clerk auth (ssr:false) — SignInButton modal + UserButton
+│   ├── NavbarAuth.tsx          # Auth controls (ssr:false) — SignInButton dialog + UserMenu
 │   ├── MobileMenu.tsx          # Mobile nav overlay — createPortal(…, document.body) escapes Navbar backdrop-blur stacking context
 │   ├── ShareButton.tsx         # Client component — navigator.share() + clipboard fallback + AnimatePresence toast
 │   ├── ExportPdfButton.tsx     # Client component — window.print() trigger, print:hidden in output
 │   ├── CurationForm.tsx        # 7-field concierge intake (staged inline expansion) + accommodation branching
 │   ├── GenerationLoader.tsx    # "Concierge at Work" loader — thin spinning ring + AnimatePresence cycling editorial steps
 │   ├── EmptyTripsState.tsx     # Editorial inspiration hub — shown when /trips archive is empty
-│   ├── UnauthenticatedState.tsx # "Velvet Rope" gate — Lock icon + Clerk modal SignInButton
+│   ├── UnauthenticatedState.tsx # "Velvet Rope" gate — Lock icon + SignInButton dialog
 │   ├── TripsClient.tsx         # "use client" for /trips — useOfflineTrips hook, offline banner, trip grid
 │   ├── ItineraryViewer.tsx     # "use client" — editorial opener, tabbed days, TimelineCard, InteractiveStays, print all-days
 │   ├── TimelineCard.tsx        # Pure display card — activity + meal unified, photo + enriched data
@@ -233,7 +226,7 @@ src/
 │   ├── ItineraryMap.tsx        # Google Map — day-centric SVG markers with semantic activity type icons (getIconSvg/buildSvgMarker) + polyline + legend
 │   ├── SearchBar.tsx           # Google Places Autocomplete (legacy, not in main flow)
 │   └── BentoGrid.tsx           # 12-col editorial grid
-├── middleware.ts               # Clerk middleware — all routes public
+├── middleware.ts               # Session refresh + body cap — all routes public
 ├── hooks/
 │   ├── useItinerary.ts         # Client-side fetch + state + Sonner toast lifecycle (loading → success → error)
 │   └── useOfflineTrips.ts      # localStorage cache + /api/trips fetch; falls back to seek_wander_archive key when offline
@@ -261,7 +254,7 @@ vercel.json                     # Cron job schedule: /api/cron/cleanup at "0 0 *
 | Route | Auth | Purpose |
 |-------|------|---------|
 | `POST /api/itinerary` | Rate-limited per userId | Main generation pipeline |
-| `GET /api/trips` | Clerk userId required | Returns user's trips with photoUrls serialised (for `useOfflineTrips`) |
+| `GET /api/trips` | Signed-in userId required | Returns user's trips with photoUrls serialised (for `useOfflineTrips`) |
 | `GET /api/cron/cleanup` | CRON_SECRET bearer | Deletes PlaceCache rows older than 14 days |
 
 > **Rule:** `src/types/itinerary.ts` exports **types and interfaces only** — no runtime functions. All executable helpers live in `src/lib/itineraryUtils.ts`.
@@ -369,20 +362,19 @@ Both missing and wrong-owner records return the same neutral `notFound()`. **`/s
 
 ```ts
 const { userId } = await auth();
-const adminId    = process.env.ADMIN_USER_ID?.trim(); // .trim() — Vercel env vars can have trailing newline
-if (!adminId || userId !== adminId) notFound();       // neutral 404 for all non-admin access
+if (!isAdmin(userId)) notFound();   // ADMIN_USER_ID (trimmed Cognito sub); neutral 404 for everyone else
 ```
 
 `notFound()` not `redirect()` — route existence must not be leaked.
 
-### Server Component Auth Pattern (Clerk v6)
+### Server Component Auth Pattern
 
 ```ts
-const { userId } = await auth();   // MUST be awaited — auth() returns a Promise in Clerk v6.39+
+const { userId } = await auth();   // from "@/lib/auth"; MUST be awaited
 if (!userId) redirect("/");
 ```
 
-Without `await`, destructuring gives `userId = undefined` — causes false Unauthorized on every request. Both `/trips` and `/trips/[id]` carry `export const dynamic = "force-dynamic"`.
+Both `/trips` and `/trips/[id]` carry `export const dynamic = "force-dynamic"`.
 
 ### Prisma JSON Cast Pattern
 
@@ -412,7 +404,7 @@ generator client {
 
 model Trip {
   id            String   @id @default(uuid())
-  userId        String                          // Clerk userId — no FK constraint
+  userId        String                          // Cognito sub — no FK constraint
   destination   String
   days          Int
   itineraryData Json                            // Full ItineraryResponse blob
@@ -433,7 +425,7 @@ model PlaceCache {
 
 model CostLog {
   id          String   @id @default(uuid())
-  userId      String?                           // Clerk userId — null for unauthenticated generations
+  userId      String?                           // Cognito sub — null for unauthenticated generations
   destination String
   aiCost      Decimal  @db.Decimal(10, 6)       // Anthropic cost in USD
   googleCost  Decimal  @db.Decimal(10, 6)       // Google Places API cost in USD
@@ -689,9 +681,9 @@ Both values are always computed by the Haversine function — only the display i
 | **Admin Route** | `notFound()` (not `redirect`) | Route existence not leaked to non-admin users |
 | **HTTP Headers** | `next.config.mjs` `headers()` | `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy |
 | **Cron Security** | `Authorization: Bearer <CRON_SECRET>` | Cleanup route returns 401 for all other callers |
-| **`/api/trips` Guard** | Clerk `userId` required | `401` if absent; data always scoped to `{ where: { userId } }` |
+| **`/api/trips` Guard** | Signed-in `userId` required | `401` if absent; data always scoped to `{ where: { userId } }` |
 
-> No `Content-Security-Policy` — would break Google Maps JS SDK + Clerk. No `Strict-Transport-Security` — Vercel enforces HTTPS at the edge.
+> No `Content-Security-Policy` — would break the Google Maps JS SDK. No `Strict-Transport-Security` — Vercel enforces HTTPS at the edge.
 
 ### Security Audit Baseline — 2026-03-18
 
@@ -791,7 +783,7 @@ Disabled in `development` to prevent stale caches. Source: `src/app/sw.ts` → c
 Phase 1 — navigator.onLine check
   → false: load from localStorage("seek_wander_archive") immediately, set isOffline: true, skip fetch
 
-Phase 2 — /api/trips fetch (Clerk-authed GET)
+Phase 2 — /api/trips fetch (authenticated GET)
   → success: update state + persist to localStorage
   → failure: load from localStorage fallback, set isOffline: true
 ```
@@ -968,36 +960,30 @@ twitter:   { card: "summary_large_image", … },
 - **Title:** `"{destination} | Curated by Seek Wander"` (full string — not `%s` template)
 - **Description:** `editorial.split(/\.\s+/)[0]?.trim()` — Vogue opener becomes the social card tagline
 - **og:image:** `getDestinationPhotoUrl(destination)` — gracefully omitted if null; `twitter:card` degrades to `"summary"` when no image
-- **No auth in `generateMetadata`** — Clerk session unavailable there. The page component enforces full auth + IDOR ownership check separately.
+- **No auth in `generateMetadata`** — the session is deliberately not read there. The page component enforces full auth + IDOR ownership check separately.
 
 ---
 
-## 18. Auth Architecture (Clerk v6)
+## 18. Auth Architecture (Amazon Cognito)
 
-### Middleware (`src/middleware.ts`)
+Clerk was replaced by an Amazon Cognito user pool (design: `docs/COGNITO_MIGRATION_PLAN.md`; Terraform: `infra/modules/cognito`). Do not add `@clerk/*` or `svix` back; `scripts/test-auth-server-guards.mjs` fails if you do. Sign-in forms are our own (`src/components/auth/AuthDialog.tsx`); Google sign-in redirects through the Cognito domain.
 
-```ts
-import { clerkMiddleware } from '@clerk/nextjs/server'
-export default clerkMiddleware()
-// All routes are PUBLIC — no protect() calls
-```
+### Server (`src/lib/auth.ts`)
 
-### Layout (`src/app/layout.tsx`)
+- `await auth()` returns `{ userId }` (the Cognito `sub`, or `null`). It verifies the ID-token cookie and never refreshes.
+- Spend and mutation routes use `auth({ checkRevoked: true })` or `requireFreshUser()`.
+- `getCurrentUser()`, `requireUser()`, `isAdmin(userId)` (compares with `ADMIN_USER_ID`).
 
-```tsx
-{process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ? (
-  <ClerkProvider>{children}</ClerkProvider>
-) : (
-  children    // keyless mode — app builds and renders without Clerk keys
-)}
-```
+### Client (`src/lib/auth-client.tsx`)
 
-### Navbar Auth (`src/components/NavbarAuth.tsx`)
+- `<AuthProvider>` wraps the app in `layout.tsx` and reads `GET /api/auth/session`. Never read cookies in `layout.tsx` (CloudFront caches `/news`).
+- `useAuth()`, `<SignedIn>`, `<SignedOut>`, `<SignInButton>`, `useSignOut()`, `<UserMenu>` (links to `/account`).
 
-- Loaded via `next/dynamic(..., { ssr: false })` in `Navbar.tsx`
-- Uses `<SignedOut>` / `<SignedIn>` (Clerk v6 API — **NOT `<Show>`**)
-- `<SignInButton mode="modal">` — no redirect pages needed
-- `<UserButton>` with `appearance.elements.avatarBox: "w-8 h-8"`
+### Session, middleware and routes
+
+- Cookies (HttpOnly, SameSite=Lax; `__Host-` prefix and Secure in production): `__Host-tb-id` and `__Host-tb-rt` (30 days), `__Host-tb-oauth` (10 minutes, Google sign-in only). Names: `src/lib/auth/config.ts`.
+- `src/middleware.ts` refreshes an expired ID token and caps body size. It makes no auth decision; all routes are public at the middleware level.
+- Routes: `/api/auth/*` (sign-up, confirm, resend-code, sign-in, forgot/reset password, sign-out, session, Google start and callback) and `POST /api/account/delete`.
 
 ### Route Auth Model
 

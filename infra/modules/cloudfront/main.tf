@@ -270,7 +270,7 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
-  // Dynamic pages are per-user (Clerk) and server actions POST to them: no caching, every method.
+  // Dynamic pages are per-user (signed-in state) and server actions POST to them: no caching, every method.
   default_cache_behavior {
     target_origin_id         = local.origin_id
     viewer_protocol_policy   = "redirect-to-https"

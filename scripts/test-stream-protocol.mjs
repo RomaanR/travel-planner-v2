@@ -2,7 +2,7 @@
 // src/hooks/useStreamingItinerary.ts (client). Run: node --test scripts/test-stream-protocol.mjs
 //
 // Both real source files are imported (Node 22.18+/24 strips the types). Everything they depend on
-// (React hooks runtime, Clerk, Redis, Prisma, Bedrock, Google Places) is replaced by in-memory stubs
+// (React hooks runtime, auth, Redis, Prisma, Bedrock, Google Places) is replaced by in-memory stubs
 // through scripts/qa-loader.mjs, so no network, database or paid API is touched.
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";

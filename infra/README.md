@@ -27,7 +27,7 @@ infra/
                     /api/cron/*; schedules DISABLED until cutover; alarms on Lambda errors and a missing news run (S2 step 6)
                     Unit tests: node --test modules/cron-scheduler/src/index.test.mjs
     cognito/        user pool + confidential app client + Google identity provider + hosted domain + Pre sign-up Lambda
-                    (links Google to an existing email account, deletes unconfirmed squatters); replaces Clerk. Used twice in
+                    (links Google to an existing email account, deletes unconfirmed squatters). Used twice in
                     envs/prod: `cognito` (auth.travalbee.com) and `cognito_dev` (localhost, prefix domain).
                     Unit tests: node --test modules/cognito/lambda/pre-signup/index.test.mjs
   envs/prod/        (S2) the production stack; S3 backend in the bucket made by bootstrap

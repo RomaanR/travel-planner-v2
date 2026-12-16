@@ -3,14 +3,14 @@
 //
 // 1. Request-body guard. Next buffers the whole body of any request that reaches middleware or an
 //    unmatched route in memory before it can answer, so one unauthenticated 1 GB POST is enough to
-//    OOM-kill the container. Next, Clerk and our routes cannot stop that, because it happens below
+//    OOM-kill the container. Next and our routes cannot stop that, because it happens below
 //    them. Limits, enforced when the request headers arrive (admission) and while the body streams:
 //      - per path: only the paths that need a big body may have one. Every other path is capped at
 //        BODY_GUARD_LIMIT (default 64 KB); a declared Content-Length over the cap is rejected before
 //        any body byte is read, and a streamed or chunked body is cut off at the cap. See PATH_LIMITS:
 //        the save server action (POST /itinerary, a signed token of up to 900,000 characters, see
-//        src/lib/saveToken.ts) gets 1 MiB, the Stripe and Clerk webhooks 512 KB (the Stripe webhook is the
-//        one that can be large), and the small public routes keep their own caps (events 2 KB, support 16 KB;
+//        src/lib/saveToken.ts) gets 1 MiB, the Stripe webhook 512 KB (it can be
+//        large), and the small public routes keep their own caps (events 2 KB, support 16 KB;
 //        the itinerary stream's own cap is 32 KB, under the 64 KB default).
 //      - reservations: a body on one of the large paths that declares more than 32 KB (or is chunked,
 //        whose size is unknown and so reserves the path's cap) must RESERVE that size out of
@@ -94,7 +94,6 @@ const PATH_LIMITS = new Map([
   ["/api/support", 16 * KB],
   ["/itinerary", 1024 * KB], // saveTripToDb server action: token up to 900,000 chars (saveToken.ts) plus form framing
   ["/api/stripe/webhook", 512 * KB],
-  ["/api/webhooks/clerk", 512 * KB],
 ]);
 const FREE_BODY = 32 * KB; // on a large path, a body this small reserves nothing
 const MAX_CONNECTIONS = positive("MAX_CONNECTIONS", 5000);

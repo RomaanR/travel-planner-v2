@@ -8,12 +8,12 @@
     SSM parameter is still the Terraform placeholder (version 1) or already set (version > 1).
     Nothing is written.
   - -Apply writes the values. A parameter that is already set (version > 1) is skipped unless -Force.
-  - Only the 16 names below are ever read from the file; every other line is ignored. ANTHROPIC_API_KEY
+  - Only the 14 names below are ever read from the file; every other line is ignored. ANTHROPIC_API_KEY
     is one of them (the app reads it only while LLM_PROVIDER=anthropic).
   - Values never go on the command line or to the console: each one is written to a temp file
     (no BOM, no trailing newline), passed to the AWS CLI as file://, and the file is deleted
     straight away.
-  - Only non-secret facts are shown: the key mode prefix for Stripe and Clerk (test or live).
+  - Only non-secret facts are shown: the Stripe key mode prefix (test or live).
 
   Run it yourself in a normal PowerShell window (it needs your AWS login: `aws login`).
 
@@ -40,7 +40,6 @@ $Names = @(
   "DATABASE_URL", "DIRECT_URL",
   "STRIPE_SECRET_KEY", "STRIPE_PRICE_ID", "STRIPE_WEBHOOK_SECRET",
   "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN",
-  "CLERK_SECRET_KEY", "CLERK_WEBHOOK_SECRET",
   "MAPS_SERVER_KEY", "ADMIN_USER_ID", "TRAVELPAYOUTS_MARKER", "ANTHROPIC_API_KEY",
   "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "TURNSTILE_SECRET_KEY"
 )
@@ -102,11 +101,6 @@ if ($values.ContainsKey("STRIPE_SECRET_KEY")) {
   $m = Get-Mode $values["STRIPE_SECRET_KEY"] "sk_test_" "sk_live_"
   Write-Host "Stripe key mode: $m"
   if ($m -eq "LIVE") { Write-Host "  WARNING: staging would use LIVE Stripe. Prefer a test key until cutover." -ForegroundColor Yellow }
-}
-if ($values.ContainsKey("CLERK_SECRET_KEY")) {
-  $m = Get-Mode $values["CLERK_SECRET_KEY"] "sk_test_" "sk_live_"
-  Write-Host "Clerk key mode:  $m"
-  if ($m -eq "LIVE") { Write-Host "  WARNING: the staging image is built with a pk_test publishable key; a live secret will not match it." -ForegroundColor Yellow }
 }
 if ($values.ContainsKey("DATABASE_URL")) {
   Write-Host "NOTE: DATABASE_URL gives staging access to that database. If it is the live one, staging can change real data."

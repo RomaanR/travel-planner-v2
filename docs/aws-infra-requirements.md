@@ -28,7 +28,7 @@ What the application code assumes from the AWS side. Everything here is an accep
   rate-limited route per behaviour type and confirm in the logs or the Upstash keys (`travalbee:events:*`,
   `travalbee:photo:*`) that the key is the machine's real IP, not `203.0.113.99`.
 - The **ALB origin protocol is HTTPS only** (CloudFront origin protocol policy `https-only`, ALB listener on 443
-  with an ACM certificate, no HTTP listener rule that forwards). Clerk's handshake and redirects depend on
+  with an ACM certificate, no HTTP listener rule that forwards). Sign-in redirects depend on
   `X-Forwarded-Proto: https`, and the app sends HSTS; a plain-HTTP hop would also expose `Authorization`.
 - `ALLOW_UNTRUSTED_CLIENT_IP` must **never** be set in a deployed task definition. It exists only so a local
   `docker run` can create guest itineraries without CloudFront. The app logs `untrusted_client_ip_enabled` at
@@ -53,7 +53,7 @@ reach the app even when they are not part of the cache key.
 | `/sitemap.xml` | cache policy with **minimum TTL 3600 s** | Next hard-codes this route's `Cache-Control` to `public, max-age=0, must-revalidate`, so the app cannot ask for caching; the minimum TTL does |
 | `/api/photo`, `/api/staticmap` | honour origin `Cache-Control` (they send their own long public caching, which saves billed Google calls) | cache key must include the **whole query string** (`ref` selects the photo; `m` and the other parameters select the map). `GET`/`HEAD` only; the app rate-limits by IP only on cache misses |
 | `/api/*` (everything else) | caching disabled, all HTTP methods | forward `Authorization`, cookies, query string. The app sends `Cache-Control: private, no-store` |
-| everything else | caching disabled | Clerk makes these pages per-user. Forward cookies and query string |
+| everything else | caching disabled | These pages are per-user (signed-in state). Forward cookies and query string |
 
 - **Terraform (`modules/cloudfront`, S2 step 4).** The table above is implemented as one custom cache policy per row
   (`travalbee-<row>`; `/_next/static/*` uses the managed `CachingOptimized`, `/api/*` and the default the managed
@@ -156,9 +156,7 @@ reach the app even when they are not part of the cache key.
 (per IP over 5 minutes: `/api/events` 300, `/api/itinerary-stream` 20, `/api/auth/sign-up` 10 (priority 22),
 `/api/auth/` 300 (priority 25), `/api/support` 10, all paths 2,000; the numbers are module variables), AWS Known Bad Inputs, AWS Common with `SizeRestrictions_BODY` overridden to Count
 (it blocks bodies over 8 KB, while the save action legitimately posts up to 1 MiB and CloudFront WAF sees only
-the first 16 KB), and `SizeRestrictions_QUERYSTRING` also overridden to Count (it blocks query strings over
-2 KB, but Clerk's sign-in redirect appends a `__clerk_handshake` JWT longer than that; the SQLi/XSS and bad-input
-rules still apply and Node's header size limit still caps the length). Metrics and sampled requests are on for
+the first 16 KB). `SizeRestrictions_QUERYSTRING` blocks (query strings over 2 KB get a 403). Metrics and sampled requests are on for
 every rule; there is no WAF logging yet. The body
 `SizeConstraint` and `Content-Length` digit rules described below are **not** built: they are an extra layer over the in-app
 guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 bytes (7 digits).
@@ -172,7 +170,7 @@ guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 by
     `BODY_GUARD_LIMIT` (default **64 KB**, chunked uploads included): a larger declared `Content-Length` is
     refused before any body byte is read and a streamed body is cut off at the cap. The large paths are
     `POST /itinerary` (the **save action**, `saveTripToDb`: the signed save token can be up to 900,000 characters,
-    `src/lib/saveToken.ts`, so the cap is 1 MiB), `/api/stripe/webhook` and `/api/webhooks/clerk` (512 KB),
+    `src/lib/saveToken.ts`, so the cap is 1 MiB), `/api/stripe/webhook` (512 KB),
     with `/api/events` 2 KB and `/api/support` 16 KB. A new route that takes a larger body must be added to
     `PATH_LIMITS` in the preload, or it is refused. **Nothing is allowed more than 1 MiB**;
   - **all unfinished bodies together** `BODY_GUARD_TOTAL_LIMIT`, default 64 MB. On the large paths a body of more
@@ -220,8 +218,8 @@ guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 by
     (a body bigger than the window counts as a match): block above 4 KB on `/api/events`, above 16 KB on
     `/api/support`, and, with the window raised to 64 KB, above 64 KB on `/api/itinerary-stream`;
   - for 1 MB-class limits, a **`RegexMatch` on the `Content-Length` header by number of digits**:
-    `^[0-9]{7,}$` matches 1,000,000 bytes and above. Apply it to `/api/stripe/webhook` and `/api/webhooks/clerk`
-    (the app caps them at 512 KB) and as the default for every other path (nothing the app serves takes a body
+    `^[0-9]{7,}$` matches 1,000,000 bytes and above. Apply it to `/api/stripe/webhook`
+    (the app caps it at 512 KB) and as the default for every other path (nothing the app serves takes a body
     near 1 MB).
   A **chunked body has no `Content-Length`**, so these rules never see it: chunked bodies are controlled only by
   the in-app guard above. WAF and CloudFront rate rules are the outer layer, not the control.
@@ -256,14 +254,20 @@ guard, and the 7-digit rule would need care because a 1 MiB save is 1,048,576 by
 
 ### Environment
 
-Build arguments (inlined into the browser bundle; the image build fails without the Clerk key):
-`NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`.
+Build arguments (inlined into the browser bundle; the deploy workflow fails if one is unset):
+`NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
 
 Task definition, secrets: `COGNITO_CLIENT_SECRET`, `TURNSTILE_SECRET_KEY`, `EMAIL_HASH_PEPPER` (Cognito sign-in, see below),
-`CLERK_SECRET_KEY`, `CLERK_WEBHOOK_SECRET` (both go away with Clerk), `ADMIN_USER_ID`, `DATABASE_URL`, `DIRECT_URL`,
+`ADMIN_USER_ID`, `DATABASE_URL`, `DIRECT_URL`,
 `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `MAPS_SERVER_KEY`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
 `STRIPE_PRICE_ID`, `ITINERARY_SIGNING_SECRET`, `CRON_SECRET`, `TRAVELPAYOUTS_MARKER`, `ANTHROPIC_API_KEY` (only read
 while `LLM_PROVIDER=anthropic`, see below).
+
+**Leftover Clerk parameters.** `/travalbee/prod/CLERK_SECRET_KEY` and `CLERK_WEBHOOK_SECRET` still exist but are no
+longer in the task `secrets` map. Task definition revisions registered before that change still reference them, and a
+task cannot start if a referenced parameter is missing. Delete them in a later change (remove the two names from
+`owner_secrets` in `modules/secrets` and the exclusion in `envs/prod`) only after the service runs a revision without
+them and you no longer need to roll back to an older one.
 
 **LLM provider switch (temporary).** `LLM_PROVIDER` selects how the app calls Claude: `bedrock` (the default in code
 and in the Terraform module) or `anthropic` (the direct Anthropic API with `ANTHROPIC_API_KEY`; model id from
@@ -320,7 +324,7 @@ transaction pooler on 6543 (fine). The task security group allows egress on both
 Values in an ECS `secrets` entry or `--env-file` must be unquoted (`KEY=value`): `docker --env-file` keeps
 double quotes as part of the value.
 
-### Cognito (sign-in; replaces Clerk)
+### Cognito (sign-in)
 
 Design: `docs/COGNITO_MIGRATION_PLAN.md`. Terraform: `modules/cognito`, called twice from `envs/prod`.
 
@@ -346,7 +350,7 @@ Design: `docs/COGNITO_MIGRATION_PLAN.md`. Terraform: `modules/cognito`, called t
   mail shows DKIM and SPF aligned), and alarms `travalbee-ses-bounce-rate` (>= 4%) and `travalbee-ses-complaint-rate` (>= 0.05%). The
   Reputation metrics are account-wide per Region. The Resend records on `send.` are untouched. No DMARC record existed before.
 - **WAF:** `/api/auth/sign-up` 10 per 5 min per IP (priority 22) and `/api/auth/` 300 per 5 min (priority 25). `SizeRestrictions_QUERYSTRING`
-  stays on Count until Google sign-in is proven on staging, then set it back to Block (a later change).
+  is back on Block (the callback's `code` and `state` are far below 2 KB).
 - **No CloudFront change.** The default and `/api/*` behaviours already forward cookies and pass `Set-Cookie`; check that `/news` carries none
   (`curl -sI https://staging.travalbee.com/news`).
 

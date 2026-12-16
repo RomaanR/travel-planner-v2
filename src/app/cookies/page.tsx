@@ -23,11 +23,7 @@ export default function CookiePolicyPage() {
           <div className="space-y-8 font-sans text-sm text-ink-light leading-relaxed">
             <p>
               <strong className="text-ink">Last updated:</strong>{" "}
-              {new Date().toLocaleDateString("en-US", {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              })}
+              December 16, 2026
             </p>
 
             <p>
@@ -64,17 +60,38 @@ export default function CookiePolicyPage() {
                   <p className="mb-1">
                     <strong className="text-ink">Type:</strong> Strictly
                     necessary cookie &middot;{" "}
-                    <strong className="text-ink">Duration:</strong> Session /
-                    up to 7 days
+                    <strong className="text-ink">Duration:</strong> 10 minutes
+                    to 30 days
                   </p>
                   <p>
-                    When you sign in, our sign-in system sets
-                    a secure, HttpOnly session cookie to keep you logged in.
-                    This cookie is essential for the service to function:
-                    without it, we cannot associate your saved itineraries with
-                    your account. It cannot be disabled while you are signed in.
-                    No personal data beyond your session token is stored in this
-                    cookie.
+                    When you sign in, we set secure, HttpOnly cookies on our own
+                    site:
+                  </p>
+                  <ul className="list-disc pl-5 my-2 space-y-1">
+                    <li>
+                      <code className="bg-paper-dark px-1 py-0.5 text-xs">__Host-tb-id</code>{" "}
+                      keeps you signed in. It holds a signed token with basic account
+                      details, such as your account identifier and email address (up to
+                      30 days).
+                    </li>
+                    <li>
+                      <code className="bg-paper-dark px-1 py-0.5 text-xs">__Host-tb-rt</code>{" "}
+                      renews your session without asking you to sign in again (up to 30
+                      days).
+                    </li>
+                    <li>
+                      <code className="bg-paper-dark px-1 py-0.5 text-xs">__Host-tb-oauth</code>{" "}
+                      is set only when you sign in with Google, to complete that sign-in
+                      safely (10 minutes).
+                    </li>
+                  </ul>
+                  <p>
+                    These cookies are essential for the service to function: without
+                    them, we cannot associate your saved itineraries with your account.
+                    They cannot be disabled while you are signed in. If you choose
+                    Google sign-in, you also pass through our sign-in address
+                    (auth.travalbee.com) and Google&apos;s pages, which may set their
+                    own cookies to complete it.
                   </p>
                 </div>
 
@@ -206,13 +223,13 @@ export default function CookiePolicyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Sign out:</strong> Signing out
-                  via the account menu will clear your session cookie.
+                  from your account page will clear your sign-in cookies.
                 </li>
                 <li>
                   <strong className="text-ink">Block cookies entirely:</strong>{" "}
                   You may configure your browser to block all cookies. Note
-                  that doing so will prevent sign-in from working, as the session
-                  cookie is required for authentication.
+                  that doing so will prevent sign-in from working, as these
+                  cookies are required for authentication.
                 </li>
               </ul>
             </section>

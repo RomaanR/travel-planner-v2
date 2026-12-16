@@ -1,7 +1,7 @@
 "use client";
 
-// Client-side auth facade. Replaces Clerk's React surface (useAuth, SignedIn, SignedOut,
-// SignInButton, UserButton, ClerkProvider) on top of the Cognito session routes.
+// Client-side auth facade (AuthProvider, useAuth, SignedIn, SignedOut, SignInButton, UserMenu)
+// on top of the Cognito session routes.
 //
 // - Session state comes from GET /api/auth/session, fetched once on mount and again on window
 //   focus / tab visibility (throttled). Cookies are HttpOnly and never read here.
@@ -164,10 +164,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// ── Hooks and gates (Clerk-compatible shapes) ─────────────────────────────────
+// ── Hooks and gates ───────────────────────────────────────────────────────────
 
 /**
- * Same semantics as Clerk's useAuth: until the first session read resolves, isLoaded is false and
+ * Until the first session read resolves, isLoaded is false and
  * isSignedIn / userId are undefined; afterwards isSignedIn is a boolean and userId is string | null.
  */
 export function useAuth() {
@@ -199,7 +199,7 @@ export function SignedOut({ children }: { children?: ReactNode }) {
 }
 
 type SignInButtonProps = {
-  /** Accepted for source compatibility with Clerk; the dialog is always a modal. */
+  /** Accepted for source compatibility; the dialog is always a modal. */
   mode?: "modal" | "redirect";
   returnTo?: string;
   children?: ReactNode;
@@ -241,7 +241,7 @@ export function useSignOut() {
   );
 }
 
-/** Replaces Clerk's UserButton: the initial avatar, linking to the /account page. Renders nothing unless a user is signed in. */
+/** The initial avatar, linking to the /account page. Renders nothing unless a user is signed in. */
 export function UserMenu() {
   const user = useAuthUser();
   const pathname = usePathname();

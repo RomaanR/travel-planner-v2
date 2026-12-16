@@ -34,13 +34,13 @@ const ITINERARY_PREFIX =
     : "travalbee:itinerary";
 
 // 10 generations per user locally, 5 in production, per sliding 1-hour window.
-// Keyed by Clerk userId (authenticated) or IP address (unauthenticated).
+// Keyed by userId (authenticated) or IP address (unauthenticated).
 // Unauthenticated requests with no client IP are rejected at the
 // route level before reaching this limiter — no shared "anonymous" bucket.
 export const ratelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(ITINERARY_LIMIT, "1 h"),
-  analytics: true,                       // surfaces usage in Upstash dashboard
+  analytics: false,                      // off on every limiter: the library stores each caller with no expiry
   prefix:    ITINERARY_PREFIX,            // isolated local and production buckets
 });
 
@@ -53,7 +53,7 @@ export const ratelimit = new Ratelimit({
 export const anonymousItineraryRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(1, "24 h"),
-  analytics: true,
+  analytics: false,
   prefix:    "travalbee:itinerary:anon",
 });
 
@@ -63,7 +63,7 @@ export const anonymousItineraryRatelimit = new Ratelimit({
 export const tripsRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(60, "1 h"),
-  analytics: true,
+  analytics: false,
   prefix:    "travalbee:trips",
 });
 
@@ -73,7 +73,7 @@ export const tripsRatelimit = new Ratelimit({
 export const supportRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(3, "1 h"),
-  analytics: true,
+  analytics: false,
   prefix:    "travalbee:support",
 });
 
@@ -86,7 +86,7 @@ export const supportRatelimit = new Ratelimit({
 export const photoRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(120, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:photo",
 });
@@ -223,7 +223,7 @@ export const DAILY_CAPS = {
 export const bookingLinkRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(30, "1 h"),
-  analytics: true,
+  analytics: false,
   prefix:    "travalbee:booklink",
 });
 
@@ -231,7 +231,7 @@ export const bookingLinkRatelimit = new Ratelimit({
 export const eventsRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(60, "1 m"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:events",
 });
@@ -240,7 +240,7 @@ export const eventsRatelimit = new Ratelimit({
 export const checkoutRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(10, "1 h"),
-  analytics: true,
+  analytics: false,
   prefix:    "travalbee:checkout",
 });
 
@@ -267,7 +267,7 @@ export async function releaseGenerationLock(identity: string): Promise<void> {
 export const staticmapRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(30, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:staticmap",
 });
@@ -281,7 +281,7 @@ export const staticmapRatelimit = new Ratelimit({
 export const signUpIpRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(5, "24 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:signup-ip",
 });
@@ -290,7 +290,7 @@ export const signUpIpRatelimit = new Ratelimit({
 export const emailActionRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(5, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:email-action",
 });
@@ -300,14 +300,14 @@ export const emailActionRatelimit = new Ratelimit({
 export const resendEmailRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(5, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:resend-email",
 });
 export const resendIpRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(10, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:resend-ip",
 });
@@ -316,7 +316,7 @@ export const resendIpRatelimit = new Ratelimit({
 export const signInIpRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(30, "15 m"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:signin-ip",
 });
@@ -325,7 +325,7 @@ export const signInIpRatelimit = new Ratelimit({
 export const signInEmailRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(10, "15 m"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:signin-email",
 });
@@ -334,7 +334,7 @@ export const signInEmailRatelimit = new Ratelimit({
 export const codeVerifyRatelimit = new Ratelimit({
   redis,
   limiter:   Ratelimit.slidingWindow(10, "1 h"),
-  analytics: true,
+  analytics: false,
   timeout:   LIMIT_TIMEOUT_MS,
   prefix:    "travalbee:auth:code-verify",
 });

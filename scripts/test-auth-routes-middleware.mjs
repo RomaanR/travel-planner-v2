@@ -188,7 +188,7 @@ test("matcher: auth routes, /news, static assets, probes, proxies and webhooks a
     "/_next/static/chunks/app.js", "/_next/image", "/_next/data/x.json",
     "/logo.png", "/hero.webp", "/img/a.jpg", "/favicon.ico", "/fonts/x.woff2", "/swe-worker-5c72df51bb1f6ee0.js",
     "/api/health", "/api/ready", "/api/events", "/api/support", "/api/photo", "/api/staticmap",
-    "/api/stripe/webhook", "/api/webhooks/clerk", "/api/webhooks/anything", "/api/cron/cleanup",
+    "/api/stripe/webhook", "/api/webhooks/anything", "/api/cron/cleanup",
   ];
   for (const path of skipped) assert.equal(runs(path), false, path);
 });

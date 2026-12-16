@@ -1,6 +1,6 @@
 // Auth configuration: environment readers, cookie names and the Cognito issuer URL.
-// Everything is read lazily, at call time and never at import time, so a build (or a Clerk-only
-// deployment) without the COGNITO_* variables still works. Edge-safe and loadable directly by node --test.
+// Everything is read lazily, at call time and never at import time, so a build without the
+// COGNITO_* variables still works. Edge-safe and loadable directly by node --test.
 import { authWarn } from "./log.ts";
 
 export type AuthEnv = Record<string, string | undefined>;

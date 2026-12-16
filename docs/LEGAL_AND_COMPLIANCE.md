@@ -5,6 +5,8 @@
 **Effective Date:** March 2026
 **Prepared By:** ZenithAI Legal & Compliance Function
 
+> **Out of date (December 2026):** every reference to Clerk below is historical. Sign-in is now Amazon Cognito (AWS), with optional Google sign-in and a Cloudflare Turnstile check; Clerk is no longer a vendor or data processor. The published `/privacy` and `/cookies` pages are current.
+
 ---
 
 > **Purpose of This Document**

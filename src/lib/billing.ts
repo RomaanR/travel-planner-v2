@@ -41,7 +41,7 @@ function reportUnlinked(kind: string, stripeId: string) {
   reportError(new Error(`Stripe ${kind} ${stripeId} has no linked TravalBee user`), { where: "billing" });
 }
 
-/** Clerk userId for a Stripe object: metadata first, then our customer link, then the Stripe customer. */
+/** User id for a Stripe object (the metadata key is still named clerkUserId; renamed when Stripe is redone): metadata first, then our customer link, then the Stripe customer. */
 async function resolveUserId(
   metadata: Stripe.Metadata | null | undefined,
   customerId: string | null,

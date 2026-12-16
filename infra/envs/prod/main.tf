@@ -67,13 +67,6 @@ locals {
     google_verify = { name = "@", type = "TXT", ttl = 300, records = ["google-site-verification=TEyp0as9jWroCkGRKsdW6g0nDAKt7uX-Fe5lvTub3sg"] }
     caa           = { name = "@", type = "CAA", ttl = 3600, records = local.caa_values }
 
-    // Clerk (removed in the cleanup step after Cognito is live)
-    clerk_dkim1 = { name = "clk._domainkey", type = "CNAME", ttl = 3600, records = ["dkim1.39c33kbol60d.clerk.services"] }
-    clerk_dkim2 = { name = "clk2._domainkey", type = "CNAME", ttl = 3600, records = ["dkim2.39c33kbol60d.clerk.services"] }
-    clerk_mail  = { name = "clkmail", type = "CNAME", ttl = 3600, records = ["mail.39c33kbol60d.clerk.services"] }
-    clerk_acct  = { name = "accounts", type = "CNAME", ttl = 3600, records = ["accounts.clerk.services"] }
-    clerk_front = { name = "clerk", type = "CNAME", ttl = 3600, records = ["frontend-api.clerk.services"] }
-
     // Resend email (removed when SES replaces it)
     resend_spf  = { name = "send", type = "TXT", ttl = 3600, records = ["v=spf1 include:amazonses.com ~all"] }
     resend_mx   = { name = "send", type = "MX", ttl = 3600, records = ["10 feedback-smtp.us-east-1.amazonses.com"] }
@@ -156,7 +149,7 @@ module "secrets" {
 }
 
 // Sign-in. Production pool: Google redirects through auth.<domain>; the app is the prod and staging hosts.
-// Replaces Clerk; the Clerk resources stay until the cleanup step. The Google OAuth client is set afterwards with
+// The Google OAuth client is set afterwards with
 // scripts/set-google-idp.ps1 (see docs/aws-infra-requirements.md).
 module "cognito" {
   source           = "../../modules/cognito"
@@ -210,8 +203,10 @@ module "alb" {
 
 // Starts with no tasks (no image exists yet). At cutover: push an image, set cutover = true and the
 // service's desired count (both are needed), and let the deploy role roll out revisions.
-// Secrets left out of the task: ORIGIN_VERIFY (CloudFront and the ALB only) and the Google OAuth pair (only
-// scripts/set-google-idp.ps1 reads it).
+// Secrets left out of the task: ORIGIN_VERIFY (CloudFront and the ALB only), the Google OAuth pair (only
+// scripts/set-google-idp.ps1 reads it) and the two unused CLERK_* parameters. Those parameters still exist
+// because earlier task definition revisions reference them (a task cannot start without them); remove them from
+// modules/secrets in a later change, once a deploy has rolled out a revision without them.
 module "ecs_service" {
   source                   = "../../modules/ecs-service"
   name                     = local.project
@@ -222,7 +217,7 @@ module "ecs_service" {
   target_group_arn         = module.alb.target_group_arn
   desired_count            = 0
   cutover                  = var.cutover
-  secrets                  = { for k, arn in module.secrets.parameter_arns : k => arn if !contains(["ORIGIN_VERIFY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET"], k) }
+  secrets                  = { for k, arn in module.secrets.parameter_arns : k => arn if !contains(["ORIGIN_VERIFY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "CLERK_SECRET_KEY", "CLERK_WEBHOOK_SECRET"], k) }
   secrets_read_policy_json = module.secrets.read_policy_json
   ses_identity_arn         = module.ses.identity_arn
   cognito_user_pool_arn    = module.cognito.user_pool_arn
