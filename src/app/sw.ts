@@ -22,6 +22,11 @@ const serwist = new Serwist({
       matcher: /\/api\//,
       handler: new NetworkOnly(),
     },
+    // Admin pages show support emails and account data: never keep a copy in Cache Storage
+    {
+      matcher: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/admin"),
+      handler: new NetworkOnly(),
+    },
     // Google Places photo cache — destination images on /trips cards and location cards
     {
       matcher: /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/photo/,
