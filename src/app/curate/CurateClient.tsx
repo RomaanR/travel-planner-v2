@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import Link from "next/link";
 import { ChevronLeft, Sparkles } from "lucide-react";
 import { BACK_PILL } from "@/lib/ui";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import { useRouter } from "next/navigation";
 import { track } from "@/lib/analytics";
 import Navbar from "@/components/Navbar";
@@ -126,13 +127,19 @@ export default function CurateClient({ credits }: { credits?: number }) {
               <p className="micro-copy text-burnt-orange mb-1">No Credits Remaining</p>
               <p className="font-sans text-sm text-ink-light leading-relaxed">
                 You&apos;ve used your complimentary itinerary.{" "}
-                <Link
-                  href="/pricing"
-                  className="text-ink underline underline-offset-2 hover:text-burnt-orange transition-colors duration-200"
-                >
-                  Purchase a credit
-                </Link>{" "}
-                to curate your next journey.
+                {CHECKOUT_ENABLED ? (
+                  <>
+                    <Link
+                      href="/pricing"
+                      className="text-ink underline underline-offset-2 hover:text-burnt-orange transition-colors duration-200"
+                    >
+                      Purchase a credit
+                    </Link>{" "}
+                    to curate your next journey.
+                  </>
+                ) : (
+                  "Premium is coming soon."
+                )}
               </p>
             </div>
           </motion.div>

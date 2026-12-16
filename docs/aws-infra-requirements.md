@@ -64,11 +64,15 @@ reach the app even when they are not part of the cache key.
   that `/news` carries no `Set-Cookie`** (`curl -sI https://staging.travalbee.com/news`): CloudFront stores
   response cookies with a cached object. Before cutover the distribution serves only `staging.travalbee.com`
   (aliases are gated on the root variable `cutover`).
+- **`www` redirect.** A CloudFront Function on viewer-request of **every** behaviour (`modules/cloudfront/www-redirect.js`)
+  answers `Host: www.travalbee.com` with a 301 to `https://travalbee.com`, keeping path and query. It runs before the
+  cache lookup, so nothing is cached per host and the request never reaches the ALB or the app. A new behaviour must
+  carry the association too.
 - **Forwarded Host and the ALB certificate.** The origin request policy forwards the viewer's `Host`, and AWS then
   requires the origin to present a certificate that matches the viewer host, not only the origin domain name. The ALB
   therefore also carries a certificate for the viewer host names (`cert_viewer_hosts`, attached to the listener,
-  selected by SNI) next to the `origin.travalbee.com` one. When `www` joins the CloudFront certificate it must join
-  this one too.
+  selected by SNI) next to the `origin.travalbee.com` one. `www` is on the CloudFront certificate only: it is
+  redirected at the edge, so the ALB never sees that host.
 - **Authorization must be forwarded for `/api/cron/*`** (the schedules send `Authorization: Bearer <CRON_SECRET>`).
 - **HSTS:** the app already sends `Strict-Transport-Security: max-age=63072000; includeSubDomains`. The CloudFront
   response headers policy must not add a second one.
@@ -130,10 +134,7 @@ reach the app even when they are not part of the cache key.
 - **Names (Terraform `ecs-service`).** Cluster `travalbee`, service and task family `travalbee-app`, container `app`, log
   group `/ecs/travalbee-app` (30 days), roles `travalbee-task-execution` and `travalbee-task`. Container Insights is
   off (billed per metric). The service is created with `desired_count` 0 and autoscaling minimum 0 (no image
-  exists yet). **Cutover checklist:** push an image; register a task definition revision that uses it (CI); set the root
-  variable `cutover = true` (autoscaling minimum becomes 2 tasks across two AZs) **and** set the service's desired count
-  to 2 (`aws ecs update-service`); both are needed, because target tracking scales an idle service down to its minimum.
-  A `RunningTaskCount < 1` alarm belongs in the observability step. Terraform ignores `desired_count` and the task
+  exists yet). Terraform ignores `desired_count` and the task
   definition afterwards (autoscaling and CI own them). The root filesystem is writable: Next writes `.next/cache`,
   needs `/tmp`, and the ECS Exec agent writes there too. The task definition keeps old revisions (`skip_destroy`).
   **Changes made in Terraform to the task definition (environment, secrets, roles, cpu) reach the running service only
@@ -149,6 +150,20 @@ reach the app even when they are not part of the cache key.
   `assign_public_ip = true`** (the default is `DISABLED`, and the subnet's `map_public_ip_on_launch` does not apply to
   Fargate ENIs). Without it the ECR image pull (and every outbound call) through the internet gateway fails.
   A public IPv4 address on Fargate is billed hourly (about $0.005 per task per hour).
+
+### Cutover checklist
+
+The step-by-step commands, expected plans, checks and undo are in the **Cutover runbook** in `infra/README.md`.
+
+- [ ] Production secrets set; Maps key referrer and Turnstile hostname include `travalbee.com`.
+- [ ] Stage 1 applied (`cutover = false`): wildcard gone, `www` is CAA only, CloudFront certificate includes `www`;
+      `staging` and `auth` still work.
+- [ ] GitHub variable `NEXT_PUBLIC_APP_URL = https://travalbee.com`, redeployed.
+- [ ] `cutover` default flipped to `true` in `infra/envs/prod/main.tf` and merged.
+- [ ] ECS desired count 2 (both this and the autoscaling minimum are needed: target tracking scales an idle service
+      down to its minimum), then stage 2 applied straight away.
+- [ ] Verified: apex served by AWS, `www` answers 301 with path and query, two running tasks, schedules `ENABLED`,
+      ALB deletion protection on, `terraform plan` shows no changes.
 
 ### WAF, connection limits and request bodies
 

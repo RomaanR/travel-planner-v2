@@ -14,6 +14,8 @@
 //    a heartbeat every 15 s. No response completion timeout is set, because that one is a total and would
 //    cut the stream.
 //  - No compression and no caching on /api/*, so the NDJSON stream is passed through unbuffered.
+//  - A viewer-request function (www-redirect.js) on every behaviour answers 301 for Host www.<domain>. A new
+//    behaviour must carry it too.
 //  - No response headers policy: the app sends HSTS itself (a second header would be a duplicate) and the
 //    project deliberately has no Content-Security-Policy at the edge.
 //
@@ -228,6 +230,14 @@ resource "aws_cloudfront_cache_policy" "this" {
   }
 }
 
+resource "aws_cloudfront_function" "www_redirect" {
+  name    = "${var.name}-www-redirect"
+  comment = "301 from www.<domain> to <domain>"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = file("${path.module}/www-redirect.js")
+}
+
 resource "aws_cloudfront_distribution" "this" {
   enabled         = true
   is_ipv6_enabled = true
@@ -267,6 +277,11 @@ resource "aws_cloudfront_distribution" "this" {
       compress                 = ordered_cache_behavior.value.compress
       cache_policy_id          = ordered_cache_behavior.value.policy
       origin_request_policy_id = data.aws_cloudfront_origin_request_policy.viewer.id
+
+      function_association {
+        event_type   = "viewer-request"
+        function_arn = aws_cloudfront_function.www_redirect.arn
+      }
     }
   }
 
@@ -279,6 +294,11 @@ resource "aws_cloudfront_distribution" "this" {
     compress                 = false
     cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.viewer.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.www_redirect.arn
+    }
   }
 
   // No custom error responses: CloudFront's default (cache origin 5xx for 10 s) is acceptable, and
@@ -323,4 +343,9 @@ output "distribution_arn" {
 
 output "domain_name" {
   value = aws_cloudfront_distribution.this.domain_name
+}
+
+output "hosted_zone_id" {
+  description = "Zone id to use as the target of Route 53 alias records."
+  value       = aws_cloudfront_distribution.this.hosted_zone_id
 }

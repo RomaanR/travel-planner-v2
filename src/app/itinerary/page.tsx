@@ -24,6 +24,7 @@ import { cacheNewTrip } from "@/hooks/useOfflineTrips";
 import { useStreamingItinerary } from "@/hooks/useStreamingItinerary";
 import ExportPdfButton from "@/components/ExportPdfButton";
 import { BACK_PILL } from "@/lib/ui";
+import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import RefinePanel from "@/components/RefinePanel";
 import type { ItineraryRequest, MapPoint } from "@/types/itinerary";
 
@@ -320,12 +321,18 @@ export default function ItineraryPage() {
                 <p className="font-sans text-sm text-ink-light leading-relaxed max-w-sm mx-auto mb-8">
                   You have used your complimentary itinerary. Upgrade to Pro for unlimited bespoke journeys, every destination, any time.
                 </p>
-                <a
-                  href="/pricing"
-                  className="inline-block micro-copy bg-burnt-orange text-white px-10 py-4 hover:bg-ink transition-colors mb-4"
-                >
-                  View Plans &amp; Upgrade
-                </a>
+                {CHECKOUT_ENABLED ? (
+                  <a
+                    href="/pricing"
+                    className="inline-block micro-copy bg-burnt-orange text-white px-10 py-4 hover:bg-ink transition-colors mb-4"
+                  >
+                    View Plans &amp; Upgrade
+                  </a>
+                ) : (
+                  <button type="button" disabled className="micro-copy bg-burnt-orange text-white px-10 py-4 mb-4 opacity-50 cursor-not-allowed">
+                    Upgrade Coming Soon
+                  </button>
+                )}
                 <div className="mt-4">
                   <button
                     onClick={() => router.push("/")}
