@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { auth, isAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import UsersView from "@/components/admin/UsersView";
-import { loadCredits, loadUsersTable } from "@/lib/admin/queries";
+import { loadTripStats, loadUsersTable } from "@/lib/admin/queries";
 import { adminSections } from "@/lib/admin/sections";
 
 export const dynamic = "force-dynamic";
@@ -15,10 +15,10 @@ export default async function AdminUsersPage() {
   if (!isAdmin(userId)) notFound();
 
   const section = adminSections();
-  const [credits, users] = await Promise.all([
-    section("credits", () => loadCredits(prisma)),
+  const [trips, users] = await Promise.all([
+    section("trips", () => loadTripStats(prisma, new Date())),
     section("users_table", () => loadUsersTable(prisma, new Date())),
   ]);
 
-  return <UsersView credits={credits} users={users} />;
+  return <UsersView trips={trips} users={users} />;
 }

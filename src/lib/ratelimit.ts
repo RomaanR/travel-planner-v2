@@ -44,19 +44,6 @@ export const ratelimit = new Ratelimit({
   prefix:    ITINERARY_PREFIX,            // isolated local and production buckets
 });
 
-// 1 generation per 24-hour sliding window per IP — anonymous (signed-out) requests only.
-// Signed-in requests (free or premium) keep using `ratelimit` above plus their
-// account-level CostLog/credits checks. Anonymous requests have no account to tie a
-// quota to, so without this they could otherwise generate indefinitely by simply
-// waiting out the hourly `ratelimit` window forever — this caps that exposure while
-// still letting a first-time visitor try the product with zero signup friction.
-export const anonymousItineraryRatelimit = new Ratelimit({
-  redis,
-  limiter:   Ratelimit.slidingWindow(1, "24 h"),
-  analytics: false,
-  prefix:    "travalbee:itinerary:anon",
-});
-
 // 60 trips-list fetches per user per sliding 1-hour window.
 // Separate from itinerary generation — /api/trips GET is called on every /trips
 // page load and must not burn into the user's 5/hr generation quota.
@@ -249,8 +236,10 @@ export const checkoutRatelimit = new Ratelimit({
 // quota check. Expires on its own if the function is killed before releasing.
 const GENERATION_LOCK_TTL_S = 300; // > longest generation (stream runs up to ~290 s)
 
+const generationLockKey = (identity: string) => `travalbee:generation-lock:${identity}`;
+
 export async function acquireGenerationLock(identity: string): Promise<boolean> {
-  const result = await redis.set(`travalbee:generation-lock:${identity}`, "1", {
+  const result = await redis.set(generationLockKey(identity), "1", {
     nx: true,
     ex: GENERATION_LOCK_TTL_S,
   });
@@ -258,7 +247,54 @@ export async function acquireGenerationLock(identity: string): Promise<boolean> 
 }
 
 export async function releaseGenerationLock(identity: string): Promise<void> {
-  await redis.del(`travalbee:generation-lock:${identity}`);
+  await redis.del(generationLockKey(identity));
+}
+
+/** Only words a refusal (409 rather than "no trips"), so an outage answers false and the request stays refused. */
+export async function isGenerationRunning(
+  identity: string,
+  store: { exists(key: string): Promise<number> } = redis,
+): Promise<boolean> {
+  try {
+    return (await store.exists(generationLockKey(identity))) === 1;
+  } catch {
+    return false;
+  }
+}
+
+// ─── Guest trips ──────────────────────────────────────────────────────────────
+// One trip per 30 days per IP without an account. A plain key, not a sliding window (with a limit of 1
+// Upstash's behaves as a fixed one): claimed for 15 minutes while generating, kept for 30 days on
+// success, deleted on failure. All three throw when Redis (or the pepper) is unavailable, so the route
+// can fail closed.
+const GUEST_CLAIM_TTL_S = 15 * 60;
+const GUEST_TRIP_TTL_S  = 30 * 24 * 60 * 60;
+
+async function guestTripKey(ip: string): Promise<string> {
+  return `travalbee:guest-trip:${process.env.NODE_ENV ?? "development"}:${await tombstoneKeyFromEnv(ip)}`;
+}
+
+type GuestStore = {
+  set(key: string, value: string, options: { nx: true; ex: number }): Promise<unknown>;
+  expire(key: string, seconds: number): Promise<unknown>;
+  del(key: string): Promise<unknown>;
+};
+
+export async function claimGuestTrip(ip: string, store: GuestStore = redis): Promise<boolean> {
+  return (await store.set(await guestTripKey(ip), "1", { nx: true, ex: GUEST_CLAIM_TTL_S })) === "OK";
+}
+
+export async function confirmGuestTrip(ip: string, store: GuestStore = redis): Promise<void> {
+  const key = await guestTripKey(ip);
+  try {
+    await store.expire(key, GUEST_TRIP_TTL_S);
+  } catch {
+    await store.expire(key, GUEST_TRIP_TTL_S);
+  }
+}
+
+export async function releaseGuestTrip(ip: string, store: GuestStore = redis): Promise<void> {
+  await store.del(await guestTripKey(ip));
 }
 
 // 30 static map requests per IP per sliding 1-hour window.

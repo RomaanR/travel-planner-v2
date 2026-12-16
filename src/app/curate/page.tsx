@@ -22,6 +22,6 @@ export default async function CuratePage() {
   }
 
   // Same rules the generation route enforces (src/lib/credits.ts).
-  const { remaining } = await getCreditStatus(user.userId, user.email);
-  return <CurateClient credits={remaining} />;
+  const { remaining, paymentPending } = await getCreditStatus(user.userId, user.email);
+  return <CurateClient credits={remaining} paymentPending={paymentPending} />;
 }

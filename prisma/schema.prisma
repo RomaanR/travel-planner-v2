@@ -52,10 +52,10 @@ model PlaceCache {
 
 model UserProfile {
   id               String   @id // Cognito sub
-  availableCredits Int      @default(5) // premium: the balance (10 + bonus per paid period, reserved per generation). free: a reporting snapshot only — see src/lib/credits.ts
-  bonusCredits     Int      @default(0) // manually granted extra credits — stacks on the free and premium allowance; set in Supabase directly
+  availableCredits Int      @default(5) // UNUSED since the 2026-12 pricing change: balances are derived — see src/lib/entitlements.ts
+  bonusCredits     Int      @default(0) // manually granted extra trips — stacks on the free or subscription allowance; set in Supabase directly
   totalGenerations Int      @default(0) // incremented on every successful AI generation (saved or not)
-  isPremium        Boolean  @default(false) // true while an active $10.99/month subscription exists
+  isPremium        Boolean  @default(false) // true while a monthly or annual subscription is active, trialing or past_due
   stripeCustomerId String?  @unique // kept for refund/audit purposes
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
@@ -76,7 +76,8 @@ model CostLog {
   googleDetailsCalls Int  @default(0) // paid Google Place Details calls
   model          String? // model that produced this generation, e.g. "claude-sonnet-4-6"
   success        Boolean  @default(true) // false when generation failed before completion
-  errorType      String? // "max_tokens" | "json_parse" | "incomplete_days" | "generation_error" | "client_abort" — null on success
+  errorType      String? // "max_tokens" | "json_parse" | "incomplete_days" | "generation_error" | "client_abort" | "store_failed" — null on success
+  chargedTo      String? // "free" | "pass" | "subscription" on a successful signed-in generation; null = legacy or guest (counts as free)
   createdAt      DateTime @default(now())
 
   @@index([createdAt(sort: Desc)]) // admin dashboard: last 200 rows ordered by createdAt — O(log n) at scale
@@ -106,6 +107,7 @@ model Subscription {
   stripeCustomerId   String
   status             String // Stripe status: active | trialing | past_due | unpaid | canceled | incomplete | incomplete_expired | paused
   priceId            String?
+  interval           String? // "month" | "year"
   cancelAtPeriodEnd  Boolean   @default(false)
   currentPeriodStart DateTime?
   currentPeriodEnd   DateTime?
@@ -118,7 +120,7 @@ model Subscription {
 }
 
 // Every subscription invoice Stripe reports — the payment record used for revenue,
-// refunds and support. creditsGrantedAt makes the monthly credit grant idempotent.
+// refunds and support.
 model Invoice {
   id               String    @id // Stripe invoice ID ("in_...")
   userId           String
@@ -131,12 +133,45 @@ model Invoice {
   amountRefunded   Int       @default(0)
   paidAt           DateTime?
   hostedInvoiceUrl String?
-  creditsGrantedAt DateTime? // set once when this invoice's monthly credits were granted
+  creditsGrantedAt DateTime? // UNUSED since the 2026-12 pricing change (allowances are derived, not granted)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([status, paidAt(sort: Desc)]) // admin revenue: paid invoices, newest first
+}
+
+// One Trip Pass purchase. The id is the Stripe PaymentIntent, so webhook redelivery cannot grant twice.
+// trips, purchasedAt and expiresAt are written once, on create.
+model TripPass {
+  id             String    @id // Stripe PaymentIntent ID ("pi_...")
+  userId         String // Cognito sub
+  trips          Int
+  amountPaid     Int // minor units (cents)
+  amountRefunded Int       @default(0)
+  currency       String
+  purchasedAt    DateTime
+  expiresAt      DateTime
+  revokedAt      DateTime? // set by a full refund or an open or lost dispute: the unused trips are gone
+  revokedReason  String? // "refund" | "dispute"
+
+  @@index([userId, expiresAt])
+}
+
+// A trip taken from a pass or a subscription: reserved before generating, then committed or released.
+// It counts while not released and either committed or recently created. Free trips have no row here
+// (the successful CostLog is the charge).
+model TripCharge {
+  requestId   String    @id // the generation's requestId
+  userId      String
+  source      String // "subscription" | "pass"
+  passId      String?
+  createdAt   DateTime  @default(now())
+  committedAt DateTime?
+  releasedAt  DateTime?
+
+  @@index([userId, source, createdAt])
+  @@index([passId])
 }
 
 model Dispute {

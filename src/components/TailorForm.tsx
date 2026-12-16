@@ -34,6 +34,7 @@ import {
 
 import { AUTOCOMPLETE_FIELDS } from "@/lib/placeSelection";
 import LanguagePicker, { useItineraryLanguage } from "@/components/LanguagePicker";
+import { FREE_MAX_DAYS } from "@/lib/plans";
 
 const LIBRARIES: ("places")[] = ["places"];
 
@@ -183,7 +184,7 @@ export default function TailorForm({ onGenerate, loading }: TailorFormProps) {
   const [dietary,       setDietary]       = useState<DietaryOption[]>([]);
   const [interests,     setInterests]     = useState<Interest[]>([]);
   const [anchorPoints,  setAnchorPoints]  = useState("");
-  const [isPremium,     setIsPremium]     = useState(false);
+  const [maxDays,       setMaxDays]       = useState<number>(FREE_MAX_DAYS);
   const [language,      setLanguage]      = useItineraryLanguage();
 
   const localToday = useMemo(getLocalToday, []);
@@ -194,11 +195,11 @@ export default function TailorForm({ onGenerate, loading }: TailorFormProps) {
     libraries: LIBRARIES,
   });
 
-  // ── Premium status ───────────────────────────────────────────────────────────
+  // ── Trip length allowed by the user's plan ───────────────────────────────────
   useEffect(() => {
     fetch("/api/user/profile")
       .then((r) => r.json())
-      .then((data) => { if (data.isPremium) setIsPremium(true); })
+      .then((data) => { if (typeof data.maxDays === "number") setMaxDays(data.maxDays); })
       .catch(() => {});
   }, []);
 
@@ -227,8 +228,6 @@ export default function TailorForm({ onGenerate, loading }: TailorFormProps) {
   }
 
   // ── Date helpers ─────────────────────────────────────────────────────────────
-  const maxDays = isPremium ? 14 : 3;
-
   const duration = useMemo(
     () => computeDuration(departureDate, returnDate, maxDays),
     [departureDate, returnDate, maxDays]
@@ -477,7 +476,7 @@ export default function TailorForm({ onGenerate, loading }: TailorFormProps) {
                     exit={{ opacity: 0 }}
                     className="micro-copy text-ink-light mt-3"
                   >
-                    {duration} {duration === 1 ? "day" : "days"} &middot; {isPremium ? "Up to 14 days" : "Up to 3 days on free plan"}
+                    {duration} {duration === 1 ? "day" : "days"} &middot; Up to {maxDays} days
                   </motion.p>
                 )}
               </AnimatePresence>

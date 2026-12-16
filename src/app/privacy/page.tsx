@@ -97,6 +97,7 @@ export default function PrivacyPage() {
                     <li>Request timestamps and pages visited</li>
                     <li>Anonymised first-party usage events (for example a button clicked or an itinerary completed), recorded in our own server logs without your IP address or account identifier &mdash; no cross-site tracking</li>
                     <li>Short-lived security counters, keyed by your user identifier, IP address or a keyed hash of your email address, used to prevent abuse and enforce fair-use limits. They expire automatically, within about two days at most</li>
+                    <li>If you create a trip without an account, a counter keyed by a keyed hash of your IP address, kept for 30 days, so that one such trip is offered in any 30 days</li>
                   </ul>
                 </div>
 
@@ -249,9 +250,10 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Billing and transaction records:</strong>{" "}
-                  records such as subscriptions, invoices and payment disputes are kept as
-                  needed for accounting and legal obligations, including after your account
-                  is deleted.
+                  records such as subscriptions, invoices, Trip Pass purchases, records of
+                  which pass or subscription each trip was taken from, and payment disputes
+                  are kept as needed for accounting and legal obligations, including after
+                  your account is deleted.
                 </li>
                 <li>
                   <strong className="text-ink">After account deletion:</strong>{" "}
@@ -265,7 +267,8 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Security counters:</strong>{" "}
-                  expire automatically, within about two days at most.
+                  expire automatically, within about two days at most. The one exception is the
+                  counter for trips created without an account, which is kept for 30 days.
                 </li>
                 <li>
                   <strong className="text-ink">Usage records:</strong>{" "}

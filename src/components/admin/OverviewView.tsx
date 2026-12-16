@@ -44,7 +44,7 @@ export default function OverviewView(props: OverviewViewProps) {
           <StatGrid>
             <Stat label="Total users" value={formatCount(u.total)} hint="Accounts today" />
             <Stat label="New users" value={formatCount(u.added)} hint={`Signed up, ${within}`} />
-            <Stat label="Premium users" value={formatCount(u.premium)} hint="Active subscription today" />
+            <Stat label="Subscribers" value={formatCount(u.premium)} hint="Active subscription today" />
           </StatGrid>
         )}
       </Block>

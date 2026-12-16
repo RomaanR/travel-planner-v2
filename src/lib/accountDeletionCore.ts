@@ -7,8 +7,9 @@
 // - Re-keys cost logs to the email tombstone (anonymous for unit-economics reporting, but still counted
 //   by the free-credit rule); without an email they are detached (userId = null). Without a pepper they
 //   are detached only outside production: in production the deletion is refused (DeletionRefusedError).
-// - Keeps Subscription / Invoice / Dispute rows: financial records we must retain.
-//   They hold only the opaque user id, which no longer resolves to a person.
+// - Keeps Subscription / Invoice / Dispute / TripPass / TripCharge rows: financial and usage records we
+//   retain. They hold only the opaque user id, which no longer resolves to a person, so unused pass trips
+//   are forfeited.
 //
 // Idempotent: every step is a delete or an update by userId, so a retry after a partial failure (or a
 // repeat call) finds nothing left to do.

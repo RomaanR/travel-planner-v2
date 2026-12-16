@@ -7,6 +7,7 @@ import type { PrismaClient } from "@prisma/client";
 import {
   DAY_MS, TOMBSTONE_PREFIX, average, countActiveUsers, fillDays, latestDate, percent, summariseFeeds, utcDaysStart,
 } from "./model.ts";
+import { countingCharge, livePasses } from "../entitlements.ts";
 
 export const TREND_DAYS = 30;
 export const LOG_LIMIT = 200;
@@ -37,10 +38,16 @@ export async function loadActiveUsers(db: PrismaClient, now: Date) {
   );
 }
 
-export async function loadCredits(db: PrismaClient) {
-  const all = await db.userProfile.aggregate({ _sum: { availableCredits: true }, _avg: { availableCredits: true } });
-  const atZero = await db.userProfile.count({ where: { availableCredits: { lte: 0 } } });
-  return { total: all._sum.availableCredits ?? 0, average: all._avg.availableCredits, atZero };
+/** Trip Passes sold and trips taken from paid plans. Balances themselves are derived per user, not stored. */
+export async function loadTripStats(db: PrismaClient, now: Date) {
+  const sold = await db.tripPass.count();
+  const active = await db.tripPass.count({ where: { revokedAt: null, expiresAt: { gt: now } } });
+  const revoked = await db.tripPass.count({ where: { revokedAt: { not: null } } });
+  const passTrips = await db.tripCharge.count({ where: { source: "pass", ...countingCharge(now) } });
+  const subscriptionTrips = await db.tripCharge.count({
+    where: { source: "subscription", createdAt: { gte: utcDaysStart(now, 30) }, ...countingCharge(now) },
+  });
+  return { sold, active, revoked, passTrips, subscriptionTrips };
 }
 
 /** The newest accounts with their recent use. Ids only: names and emails are not in the database. */
@@ -60,6 +67,7 @@ export async function loadUsersTable(db: PrismaClient, now: Date) {
   });
   const generations = await db.costLog.groupBy({ by: ["userId"], where: mine, _max: { createdAt: true } });
   const trips = await db.trip.groupBy({ by: ["userId"], where: mine, _count: { _all: true }, _max: { createdAt: true } });
+  const passes = await livePasses(db, users.map((u) => u.id), now);
 
   const recentBy = new Map(recent.map((r) => [r.userId, r._count._all]));
   const lastBy = new Map(generations.map((r) => [r.userId, r._max.createdAt]));
@@ -69,6 +77,7 @@ export async function loadUsersTable(db: PrismaClient, now: Date) {
     ...u,
     generations30d: recentBy.get(u.id) ?? 0,
     savedTrips: tripsBy.get(u.id)?._count._all ?? 0,
+    passTrips: passes.filter((p) => p.userId === u.id).reduce((n, p) => n + p.remaining, 0),
     lastActivity: latestDate(lastBy.get(u.id), tripsBy.get(u.id)?._max.createdAt),
   }));
 }
@@ -221,30 +230,37 @@ const INVOICE_FIELDS = {
 } as const;
 
 /**
- * Paid invoices are filtered to the window by paidAt. Net revenue and margin are USD only (the only
- * currency sold); other currencies are listed separately, never added in.
+ * Paid invoices are filtered to the window by paidAt, Trip Passes by purchasedAt; both net of refunds.
+ * Net revenue and margin are USD only (the only currency sold); other currencies are listed separately,
+ * never added in.
  */
 export async function loadRevenue(db: PrismaClient, since: Date | null) {
   const paidWhere = { status: "paid", ...(since ? { paidAt: { gte: since } } : {}) };
-  const paid = await db.invoice.groupBy({
+  const sums = { amountPaid: true, amountRefunded: true } as const;
+  const paid = await db.invoice.groupBy({ by: ["currency"], where: paidWhere, _count: { _all: true }, _sum: sums });
+  const passes = await db.tripPass.groupBy({
     by: ["currency"],
-    where: paidWhere,
+    where: since ? { purchasedAt: { gte: since } } : {},
     _count: { _all: true },
-    _sum: { amountPaid: true, amountRefunded: true },
+    _sum: sums,
   });
-  const byCurrency = paid.map((r) => ({
-    currency: r.currency,
-    count: r._count._all,
-    net: (r._sum.amountPaid ?? 0) - (r._sum.amountRefunded ?? 0),
-    refunded: r._sum.amountRefunded ?? 0,
-  }));
+  const totals = new Map<string, { currency: string; count: number; net: number; refunded: number }>();
+  for (const r of [...paid, ...passes]) {
+    const row = totals.get(r.currency) ?? { currency: r.currency, count: 0, net: 0, refunded: 0 };
+    row.count += r._count._all;
+    row.net += (r._sum.amountPaid ?? 0) - (r._sum.amountRefunded ?? 0);
+    row.refunded += r._sum.amountRefunded ?? 0;
+    totals.set(r.currency, row);
+  }
+  const byCurrency = Array.from(totals.values());
   const cost = await db.costLog.aggregate({ where: createdSince(since), _sum: { totalCost: true } });
 
   const netUsd = (byCurrency.find((r) => r.currency.toLowerCase() === "usd")?.net ?? 0) / 100;
   const totalCost = Number(cost._sum.totalCost ?? 0);
   return {
     byCurrency,
-    paidCount: byCurrency.reduce((n, r) => n + r.count, 0),
+    paidCount: paid.reduce((n, r) => n + r._count._all, 0),
+    passCount: passes.reduce((n, r) => n + r._count._all, 0),
     netUsd,
     totalCost,
     grossProfit: netUsd - totalCost,

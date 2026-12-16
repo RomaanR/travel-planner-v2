@@ -7,6 +7,6 @@ export async function GET() {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { isPremium, remaining } = await getCreditStatus(user.userId, user.email);
-  return Response.json({ isPremium, availableCredits: remaining });
+  // { isPremium, plan, maxDays, remaining, free, subscription, pass, refreshesAt, passExpiresAt }
+  return Response.json(await getCreditStatus(user.userId, user.email));
 }

@@ -24,7 +24,8 @@ import { cacheNewTrip } from "@/hooks/useOfflineTrips";
 import { useStreamingItinerary } from "@/hooks/useStreamingItinerary";
 import ExportPdfButton from "@/components/ExportPdfButton";
 import { BACK_PILL } from "@/lib/ui";
-import { CHECKOUT_ENABLED } from "@/lib/checkout";
+import { CHECKOUT_UI_ENABLED } from "@/lib/checkout";
+import { PAID_MAX_DAYS } from "@/lib/plans";
 import RefinePanel from "@/components/RefinePanel";
 import type { ItineraryRequest, MapPoint } from "@/types/itinerary";
 
@@ -39,7 +40,7 @@ const StoredRequestSchema = z.object({
   lng:                 z.number().finite(),
   departureDate:       z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   returnDate:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  duration:            z.number().int().min(1).max(14), // 14 = premium max; server enforces tier-specific limit
+  duration:            z.number().int().min(1).max(PAID_MAX_DAYS), // server enforces the plan's own limit
   travelParty:         z.enum(["solo", "couple", "family", "group"]),
   pace:                z.enum(["relaxed", "moderate", "packed"]),
   budgetTier:          z.enum(["premium", "luxury", "ultra-luxury"]),
@@ -305,7 +306,7 @@ export default function ItineraryPage() {
               </motion.div>
             )}
 
-            {/* Paywall — free tier exhausted */}
+            {/* Paywall — the balances do not cover this trip; the server says why */}
             {paywalled && !loading && !itinerary && (
               <motion.div
                 initial={{ opacity: 0, y: 16 }}
@@ -314,23 +315,25 @@ export default function ItineraryPage() {
                 className="border border-burnt-orange/20 bg-burnt-orange/5 px-8 py-10 text-center"
               >
                 <Sparkles size={28} className="text-burnt-orange mx-auto mb-5" strokeWidth={1.5} />
-                <p className="micro-copy text-burnt-orange mb-3">Free Itinerary Used</p>
+                <p className="micro-copy text-burnt-orange mb-3">
+                  {paywalled.error === "upgrade_required" ? "A Longer Journey" : "No Trips Left"}
+                </p>
                 <h2 className="font-serif italic text-3xl md:text-4xl text-ink leading-tight mb-4">
-                  Your journey awaits.<br />Unlock unlimited curation.
+                  Your journey awaits.
                 </h2>
                 <p className="font-sans text-sm text-ink-light leading-relaxed max-w-sm mx-auto mb-8">
-                  You have used your complimentary itinerary. Upgrade to Pro for unlimited bespoke journeys, every destination, any time.
+                  {paywalled.message}
                 </p>
-                {CHECKOUT_ENABLED ? (
+                {CHECKOUT_UI_ENABLED ? (
                   <a
                     href="/pricing"
                     className="inline-block micro-copy bg-burnt-orange text-white px-10 py-4 hover:bg-ink transition-colors mb-4"
                   >
-                    View Plans &amp; Upgrade
+                    See Plans
                   </a>
                 ) : (
                   <button type="button" disabled className="micro-copy bg-burnt-orange text-white px-10 py-4 mb-4 opacity-50 cursor-not-allowed">
-                    Upgrade Coming Soon
+                    Paid Plans Coming Soon
                   </button>
                 )}
                 <div className="mt-4">
@@ -358,7 +361,7 @@ export default function ItineraryPage() {
                   Sign in to keep creating.
                 </h2>
                 <p className="font-sans text-sm text-ink-light leading-relaxed max-w-sm mx-auto mb-8">
-                  You&apos;ve used your free itinerary for today. Sign in — it&apos;s free — to curate again right away.
+                  You&apos;ve used your free itinerary for the last 30 days. Sign in — it&apos;s free — to keep creating.
                 </p>
                 <SignInButton mode="modal">
                   <button className="inline-block micro-copy bg-burnt-orange text-white px-10 py-4 hover:bg-ink transition-colors mb-4">

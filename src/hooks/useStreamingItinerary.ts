@@ -131,6 +131,9 @@ type Snapshot = {
   errorMessage:     string | null;
 };
 
+/** Why the server refused to start for lack of a plan: its error code and message. */
+export type Paywall = { error: string; message: string };
+
 /** The server reported a real failure — show it, don't resume. */
 class GenerationFailedError extends Error {}
 
@@ -162,7 +165,7 @@ export function useStreamingItinerary() {
   const [loading, setLoading] = useState(false);
   const [streamComplete, setStreamComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [paywalled, setPaywalled] = useState(false);
+  const [paywalled, setPaywalled] = useState<Paywall | null>(null);
   const [signInRequired, setSignInRequired] = useState(false);
   const [destination, setDestination] = useState("");
   // Signed by the server on completion — the only input saveTripToDb accepts.
@@ -244,7 +247,7 @@ export function useStreamingItinerary() {
     setLoading(true);
     setResuming(false);
     setError(null);
-    setPaywalled(false);
+    setPaywalled(null);
     setSignInRequired(false);
 
     toast.loading("Consulting the concierge…", {
@@ -367,7 +370,10 @@ export function useStreamingItinerary() {
 
           if (response.status === 402 || response.status === 403) {
             clearPendingRequestId();
-            setPaywalled(true);
+            setPaywalled({
+              error:   typeof responseError.error === "string" ? responseError.error : "no_credits",
+              message: typeof responseError.message === "string" ? responseError.message : "You have no trips left.",
+            });
             setLoading(false);
             toast.dismiss("curate-task");
             return null;

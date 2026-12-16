@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { FREE_MONTHLY_GENERATIONS, PREMIUM_MONTHLY_CREDITS, getCreditStatus } from "@/lib/credits";
+import { getCreditStatus } from "@/lib/credits";
 import Navbar from "@/components/Navbar";
 import UnauthenticatedState from "@/components/UnauthenticatedState";
 import AccountView from "@/components/account/AccountView";
@@ -40,10 +40,7 @@ export default async function AccountPage() {
           userId={user.userId}
           email={user.email}
           provider={user.provider}
-          isPremium={credit.isPremium}
-          remaining={credit.remaining}
-          perPeriod={credit.isPremium ? PREMIUM_MONTHLY_CREDITS : FREE_MONTHLY_GENERATIONS}
-          maxDays={credit.maxDays}
+          balances={credit}
           journeyCount={journeyCount}
         />
       </main>

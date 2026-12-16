@@ -8,7 +8,8 @@ import Link from "next/link";
 import { MapPin, Zap, Calendar, Bookmark } from "lucide-react";
 import BackButton from "@/components/BackButton";
 import DashboardRefresher from "@/components/DashboardRefresher";
-import { CHECKOUT_ENABLED } from "@/lib/checkout";
+import { CHECKOUT_UI_ENABLED } from "@/lib/checkout";
+import { balanceRows, planLabel } from "@/components/account/accountModel";
 import dynamicImport from "next/dynamic";
 import type { DestinationPin } from "@/components/WorldMap";
 import type { ItineraryResponse } from "@/types/itinerary";
@@ -85,8 +86,7 @@ export default async function DashboardPage() {
     }),
   ]);
 
-  const remainingGenerations = credit.remaining;
-  const isPremium           = credit.isPremium;
+  const { remaining, isPremium } = credit;
 
   const generatedCount = profile?.totalGenerations ?? 0;
   const savedCount         = allTrips.length;
@@ -133,61 +133,49 @@ export default async function DashboardPage() {
             </h1>
           </div>
 
-          {/* ── Monthly quota widget ── */}
+          {/* ── Trips widget ── */}
           <div className={`${isPremium ? "bg-burnt-orange" : "bg-ink"} text-paper p-8 md:p-10 mb-8 flex flex-col md:flex-row md:items-center md:justify-between gap-8`}>
             <div className="flex-1">
-              <p className="micro-copy text-paper/50 mb-3 tracking-widest">
-                {isPremium ? "PREMIUM \u2014 THIS MONTH" : "FREE TIER \u2014 THIS MONTH"}
+              <p className="micro-copy text-paper/50 mb-3 tracking-widest uppercase">
+                {planLabel(credit.plan)} &middot; Trips left
               </p>
               <p className="font-serif italic text-7xl md:text-8xl text-paper leading-none mb-4">
-                {remainingGenerations}
+                {remaining}
               </p>
-              <p className="font-sans text-sm text-paper/60 leading-relaxed">
-                {isPremium
-                  ? `You have ${remainingGenerations} of 10 premium itinerar${remainingGenerations !== 1 ? "ies" : "y"} remaining this month.`
-                  : remainingGenerations === 0
-                    ? "You&apos;ve used all 5 free itineraries this month. Upgrade to Premium for more."
-                    : `You have ${remainingGenerations} of 5 free itinerar${remainingGenerations !== 1 ? "ies" : "y"} remaining this month.`}
-              </p>
+              <ul className="space-y-1">
+                {balanceRows(credit).map((row) => (
+                  <li key={row.label} className="font-sans text-sm text-paper/60 leading-relaxed">
+                    <span className="text-paper">{row.label}: {row.value}.</span> {row.note}
+                  </li>
+                ))}
+              </ul>
             </div>
             <div className="flex-shrink-0 flex flex-col items-end gap-3">
-              {isPremium ? (
-                <div className="flex flex-col items-end gap-3">
-                  <div className="inline-flex items-center gap-2 border border-paper/30 px-6 py-3">
-                    <div className="w-1.5 h-1.5 rounded-full bg-paper" />
-                    <span className="micro-copy text-paper">Premium Active</span>
-                  </div>
-                  <a
-                    href="/api/stripe/portal"
-                    className="micro-copy text-paper/40 hover:text-paper/70 transition-colors underline underline-offset-2"
+              <div className="inline-flex items-center gap-2 border border-paper/30 px-6 py-3">
+                <div className={`w-1.5 h-1.5 ${remaining > 0 ? "bg-emerald-accent" : "bg-paper/40"}`} />
+                <span className="micro-copy text-paper">{remaining > 0 ? "Ready to curate" : credit.paymentPending ? "Payment pending" : "No trips left"}</span>
+              </div>
+              {isPremium && (
+                <a
+                  href="/api/stripe/portal"
+                  className="micro-copy text-paper/70 hover:text-paper transition-colors underline underline-offset-2"
+                >
+                  Manage billing &rarr;
+                </a>
+              )}
+              {!isPremium && remaining === 0 && (
+                CHECKOUT_UI_ENABLED ? (
+                  <Link
+                    href="/pricing"
+                    className="inline-flex items-center gap-2 bg-paper text-ink micro-copy px-6 py-3 hover:bg-paper/90 transition-colors"
                   >
-                    Manage subscription &rarr;
-                  </a>
-                </div>
-              ) : remainingGenerations === 0 ? (
-                <>
-                  <div className="inline-flex items-center gap-2 border border-paper/20 px-6 py-3">
-                    <div className="w-1.5 h-1.5 rounded-full bg-paper/40" />
-                    <span className="micro-copy text-paper/40">Quota reached</span>
-                  </div>
-                  {CHECKOUT_ENABLED ? (
-                    <Link
-                      href="/pricing"
-                      className="inline-flex items-center gap-2 bg-paper text-ink micro-copy px-6 py-3 hover:bg-paper/90 transition-colors"
-                    >
-                      Upgrade to Premium &rarr;
-                    </Link>
-                  ) : (
-                    <button type="button" disabled className="bg-paper text-ink micro-copy px-6 py-3 opacity-50 cursor-not-allowed">
-                      Premium Coming Soon
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="inline-flex items-center gap-2 border border-emerald-accent/40 px-6 py-3">
-                  <div className="w-1.5 h-1.5 rounded-full bg-emerald-accent" />
-                  <span className="micro-copy text-emerald-accent">Ready to curate</span>
-                </div>
+                    See plans &rarr;
+                  </Link>
+                ) : (
+                  <button type="button" disabled className="bg-paper text-ink micro-copy px-6 py-3 opacity-50 cursor-not-allowed">
+                    Paid Plans Coming Soon
+                  </button>
+                )
               )}
             </div>
           </div>

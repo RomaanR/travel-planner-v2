@@ -154,7 +154,7 @@ test("limiter keys: IPv6 reduced to its /64 (and not reduced twice), emails only
 
 test("the five limiters exist and the existing ones are untouched", () => {
   for (const name of ["signUpIpRatelimit", "emailActionRatelimit", "signInIpRatelimit", "signInEmailRatelimit", "codeVerifyRatelimit",
-    "ratelimit", "anonymousItineraryRatelimit", "tripsRatelimit", "checkoutRatelimit"]) {
+    "ratelimit", "tripsRatelimit", "checkoutRatelimit"]) {
     assert.equal(typeof rl[name]?.limit, "function", name);
   }
 });

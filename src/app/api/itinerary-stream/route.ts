@@ -9,23 +9,33 @@ import { prisma } from "@/lib/db";
 import { parseOpenNow } from "@/lib/itineraryUtils";
 import {
   ratelimit,
-  anonymousItineraryRatelimit,
+  claimGuestTrip,
+  confirmGuestTrip,
+  releaseGuestTrip,
   acquireGenerationLock,
   releaseGenerationLock,
+  isGenerationRunning,
   getClientIp,
   withinDailyBudget,
   DAILY_CAPS,
 } from "@/lib/ratelimit";
 import {
-  FREE_MAX_DAYS,
-  FREE_MONTHLY_GENERATIONS,
-  PREMIUM_MONTHLY_CREDITS,
+  type CreditStatus,
+  commitTrip,
   getCreditStatus,
-  recordFreeGeneration,
-  recordPremiumGeneration,
-  refundPremiumCredit,
-  reservePremiumCredit,
+  recordGeneration,
+  releaseTrip,
+  reserveTrip,
 } from "@/lib/credits";
+import {
+  FREE_MAX_DAYS,
+  PAID_MAX_DAYS,
+  PAYMENT_PENDING_MESSAGE,
+  chooseSource,
+  formatTripDate,
+  type Refusal,
+  type Source,
+} from "@/lib/plans";
 import { createSaveToken } from "@/lib/saveToken";
 import {
   canAccessGeneration,
@@ -58,7 +68,7 @@ const ItinerarySchema = z.object({
   lng:           z.number().finite().min(-180).max(180),
   departureDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   returnDate:    z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  duration:      z.number().int().min(1).max(14),
+  duration:      z.number().int().min(1).max(PAID_MAX_DAYS),
   travelParty:   z.enum(["solo", "couple", "family", "group"]),
   pace:          z.enum(["relaxed", "moderate", "packed"]),
   budgetTier:    z.enum(["premium", "luxury", "ultra-luxury"]),
@@ -625,6 +635,34 @@ function extractCompleteDays(buffer: string): { days: string[]; remaining: strin
 }
 
 
+// ─── Refusals ─────────────────────────────────────────────────────────────────
+
+/** 403 for a trip the balances do not cover; names the next refresh date when there is one. */
+function refuse(reason: Refusal, balances: CreditStatus | null): Response {
+  const date = balances?.refreshesAt ? formatTripDate(balances.refreshesAt) : null;
+  const message =
+    reason === "upgrade_required"
+      ? `Trips longer than ${FREE_MAX_DAYS} days need a Trip Pass or a subscription.`
+      : balances?.paymentPending
+        ? PAYMENT_PENDING_MESSAGE
+        : balances?.isPremium
+          ? `You have used all your trips for now.${date ? ` Your plan refreshes on ${date}.` : ""}`
+          : `You have no trips left.${date ? ` Your next free trip is available on ${date}.` : ""}`;
+  return Response.json({ error: reason, message, upgradeUrl: "/pricing" }, { status: 403 });
+}
+
+const alreadyPreparing = () =>
+  Response.json(
+    { error: "An itinerary is already being prepared. Please wait for it to finish." },
+    { status: 409 }
+  );
+
+const startFailed = () =>
+  Response.json(
+    { error: "We couldn't start preparing this itinerary. Please try again in a moment." },
+    { status: 503, headers: { "Retry-After": "5" } }
+  );
+
 // ─── Route ────────────────────────────────────────────────────────────────────
 //
 // The generation is owned by the SERVER, not by the HTTP connection:
@@ -638,7 +676,7 @@ function extractCompleteDays(buffer: string): { days: string[]; remaining: strin
 export async function POST(req: Request) {
   // Order matters: everything that can reject a request for free (validation,
   // attach, entitlement) runs BEFORE anything that spends quota (rate limit,
-  // credit reservation), so a bad request never costs a visitor their daily trip.
+  // trip reservation), so a bad request never costs a visitor their free trip.
 
   // ── Identity ─────────────────────────────────────────────────────────────────
   const user   = await getCurrentUser({ checkRevoked: true });
@@ -656,10 +694,11 @@ export async function POST(req: Request) {
   try { raw = JSON.parse(text); }
   catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
 
-  const requestId = (raw as { requestId?: unknown } | null)?.requestId;
-  if (!isValidRequestId(requestId)) {
+  const sentId = (raw as { requestId?: unknown } | null)?.requestId;
+  if (!isValidRequestId(sentId)) {
     return Response.json({ error: "Invalid request", details: { requestId: ["Must be a UUID"] } }, { status: 400 });
   }
+  const requestId: string = sentId; // typed, so the function declarations below keep it
 
   const parsed = ItinerarySchema.safeParse(raw);
   if (!parsed.success) {
@@ -676,70 +715,76 @@ export async function POST(req: Request) {
     return Response.json({ resume: true, requestId }, { status: 202 });
   }
 
-  // ── Entitlement (read-only) ──────────────────────────────────────────────────
-  const credit = userId ? await getCreditStatus(userId, user?.email) : null;
-  const isPremium = credit?.isPremium ?? false;
-
-  // Guests and free users share the free-tier trip length.
-  if (!isPremium && safeBody.duration > FREE_MAX_DAYS) {
-    return Response.json(
-      {
-        error:      "upgrade_required",
-        message:    `Trips longer than ${FREE_MAX_DAYS} days require a Premium subscription.`,
-        upgradeUrl: "/pricing",
-      },
-      { status: 403 }
-    );
-  }
-  if (credit && credit.remaining <= 0) {
-    return Response.json(
-      {
-        error:      "no_credits",
-        message:    isPremium
-          ? `You have used all ${PREMIUM_MONTHLY_CREDITS} of your premium itineraries this billing period.`
-          : `You have reached your limit of ${FREE_MONTHLY_GENERATIONS} free itineraries in the last 30 days.`,
-        upgradeUrl: "/pricing",
-      },
-      { status: 403 }
-    );
+  // ── Entitlement (read-only; the reservation below is what decides) ────────────
+  if (userId) {
+    const balances = await getCreditStatus(userId, user?.email);
+    const choice = chooseSource({ ...balances, subscriber: balances.isPremium }, safeBody.duration);
+    if ("error" in choice) {
+      // The missing trip may be the one being prepared right now.
+      return (await isGenerationRunning(identity)) ? alreadyPreparing() : refuse(choice.error, balances);
+    }
+  } else if (safeBody.duration > FREE_MAX_DAYS) {
+    return refuse("upgrade_required", null);
   }
 
   // ── Rate limit (spends quota) ────────────────────────────────────────────────
-  // Signed-in: 5/hour abuse guard. Guests: 1 trip per 24 h per IP.
-  const limiter = userId ? ratelimit : anonymousItineraryRatelimit;
-  const { success: rateLimitOk } = await limiter.limit(identity);
-  if (!rateLimitOk) {
-    if (!userId) {
+  // Signed-in: 5/hour abuse guard. Guests: 1 trip per 30 days per IP.
+  if (userId) {
+    const { success: rateLimitOk } = await ratelimit.limit(identity);
+    if (!rateLimitOk) {
+      return Response.json({ error: "You have reached the limit for now. Please try again later." }, { status: 429 });
+    }
+  } else {
+    let claimed: boolean;
+    try {
+      claimed = await claimGuestTrip(ip!);
+    } catch (err) {
+      reportError(err, { where: "itinerary-stream", requestId, phase: "guest-claim" });
+      return startFailed();
+    }
+    if (!claimed) {
+      // The claim may belong to the trip being prepared right now.
+      if (await isGenerationRunning(identity)) return alreadyPreparing();
       return Response.json(
         {
           error:   "sign_in_required",
-          message: "You've used your free itinerary for today. Sign in — it's free — to keep creating.",
+          message: "You've used your free itinerary for the last 30 days. Sign in — it's free — to keep creating.",
         },
         { status: 401 }
       );
     }
-    return Response.json({ error: "You have reached the limit for now. Please try again later." }, { status: 429 });
   }
+  const releaseGuest = async (): Promise<void> => {
+    if (!userId) await releaseGuestTrip(ip!).catch((err) => reportError(err, { where: "itinerary-stream", requestId, phase: "guest-release" }));
+  };
 
   // ── One generation at a time per user / guest ────────────────────────────────
-  if (!(await acquireGenerationLock(identity))) {
-    return Response.json(
-      { error: "An itinerary is already being prepared. Please wait for it to finish." },
-      { status: 409 }
-    );
+  let locked: boolean;
+  try {
+    locked = await acquireGenerationLock(identity);
+  } catch (err) {
+    reportError(err, { where: "itinerary-stream", requestId, phase: "lock" });
+    await releaseGuest();
+    return startFailed();
+  }
+  if (!locked) {
+    await releaseGuest();
+    return alreadyPreparing();
   }
 
-  // From here until the generation is running we hold a lock, a guest's daily trip and maybe a premium
-  // credit. Every early exit below, and any throw, gives them back (the generation's own failure path
+  // From here until the generation is running we hold a lock, a guest's trip claim and maybe a reserved
+  // trip. Every early exit below, and any throw, gives them back (the generation's own failure path
   // takes over once it starts).
-  let creditReserved = false;
+  let source: Source | null = null; // what pays for this trip (signed-in only)
   let writer: Awaited<ReturnType<typeof createGeneration>> = null;
-  const undoHolds = async ({ guestTrip = true } = {}): Promise<void> => {
-    if (creditReserved && userId) {
-      await refundPremiumCredit(userId).catch((err) =>
-        console.error("[itinerary-stream] Failed to refund premium credit:", err));
+  const releaseCharge = async (): Promise<void> => {
+    if (userId && source && source !== "free") {
+      await releaseTrip(userId, requestId).catch((err) => reportError(err, { where: "itinerary-stream", requestId, phase: "release" }));
     }
-    if (!userId && guestTrip) await anonymousItineraryRatelimit.resetUsedTokens(identity).catch(() => {});
+  };
+  const undoHolds = async ({ guestTrip = true } = {}): Promise<void> => {
+    await releaseCharge();
+    if (guestTrip) await releaseGuest();
     await releaseGenerationLock(identity).catch(() => {});
   };
 
@@ -755,20 +800,17 @@ export async function POST(req: Request) {
       );
     }
 
-    // ── Reserve a premium credit before spending money on generation ───────────
-    if (isPremium && userId) {
-      if (!(await reservePremiumCredit(userId))) {
+    // ── Reserve the trip before spending money on generation ───────────────────
+    if (userId) {
+      const reservation = await reserveTrip(userId, user?.email, requestId, safeBody.duration);
+      if (!reservation.ok) {
         await undoHolds();
-        return Response.json(
-          {
-            error:      "no_credits",
-            message:    `You have used all ${PREMIUM_MONTHLY_CREDITS} of your premium itineraries this billing period.`,
-            upgradeUrl: "/pricing",
-          },
-          { status: 403 }
-        );
+        if (reservation.reason === "duplicate") {
+          return Response.json({ error: "Something went wrong with this request. Please start again." }, { status: 409 });
+        }
+        return refuse(reservation.reason, reservation.balances);
       }
-      creditReserved = true;
+      source = reservation.source;
     }
 
     // ── Claim the requestId (atomic) ───────────────────────────────────────────
@@ -786,10 +828,7 @@ export async function POST(req: Request) {
     reportError(err, { where: "itinerary-stream", requestId, phase: "start" });
     await writer?.fail("The generation could not be started.").catch(() => {});
     await undoHolds();
-    return Response.json(
-      { error: "We couldn't start preparing this itinerary. Please try again in a moment." },
-      { status: 503, headers: { "Retry-After": "5" } }
-    );
+    return startFailed();
   }
 
   const counters: EnrichCounters = { usage: emptyPlacesUsage(), cacheHits: 0, fetched: 0 };
@@ -806,10 +845,11 @@ export async function POST(req: Request) {
   let controllerRef: ReadableStreamDefaultController<Uint8Array> | null = null;
   let clientAttached = true;
 
-  const send = (event: Record<string, unknown>) => {
-    if (!clientAttached || !controllerRef) return;
-    try { controllerRef.enqueue(encoder.encode(JSON.stringify(event) + "\n")); }
-    catch { clientAttached = false; } // the client went away — keep working
+  /** False when no client is attached to receive the event. */
+  const send = (event: Record<string, unknown>): boolean => {
+    if (!clientAttached || !controllerRef) return false;
+    try { controllerRef.enqueue(encoder.encode(JSON.stringify(event) + "\n")); return true; }
+    catch { clientAttached = false; return false; } // the client went away — keep working
   };
   const endStream = () => {
     clientAttached = false;
@@ -826,12 +866,12 @@ export async function POST(req: Request) {
   let finalUsage: { input_tokens: number; output_tokens: number } | undefined;
   let errorTypeOverride: string | null = null;
   // Set synchronously by whichever path decides the outcome first (success, the catch block, or
-  // the shutdown cleanup), so the others never run after it: no refund of a completed generation,
-  // no success after a refund, no second failure.
+  // the shutdown cleanup), so the others never run after it: no release of a completed generation,
+  // no success after a release, no second failure.
   let settled = false;
 
   // Everything that happens when a generation fails: tell the client, record it, and undo what it
-  // reserved (premium credit, guest's daily trip). Used by generate()'s catch block and by the
+  // reserved (pass or subscription trip, guest's claim). Used by generate()'s catch block and by the
   // SIGTERM drain timeout (src/instrumentation.ts), so a killed generation is never charged.
   async function failGeneration(e: unknown): Promise<void> {
     if (settled) {
@@ -866,14 +906,8 @@ export async function POST(req: Request) {
     await writeCostLog({ usage: finalUsage, success: false, errorType });
 
     // Our failure — never charge for it.
-    if (isPremium && userId) {
-      await refundPremiumCredit(userId).catch((err) =>
-        console.error("[itinerary-stream] Failed to refund premium credit:", err));
-    }
-    if (!userId) {
-      // Give the guest their daily trip back so they can retry.
-      await anonymousItineraryRatelimit.resetUsedTokens(identity).catch(() => {});
-    }
+    await releaseCharge();
+    await releaseGuest();
   }
 
   async function generate(): Promise<void> {
@@ -985,15 +1019,17 @@ export async function POST(req: Request) {
       );
 
       // Claim the outcome synchronously, before any await. If the shutdown cleanup already failed
-      // (and refunded) this generation, a late model completion must not flip it back to done or log
-      // a charged success; and once claimed here, the cleanup can no longer refund a completed one.
+      // (and released) this generation, a late model completion must not flip it back to done or log
+      // a charged success; and once claimed here, the cleanup can no longer release a completed one.
       if (settled) return;
       settled = true;
 
       // Persist BEFORE telling the client, so a poll right after "done" sees it.
-      await persist(writer!.complete({ days: fallbackDays, editorial, recommendedStays, saveToken }));
+      let stored = true;
+      await persist(writer!.complete({ days: fallbackDays, editorial, recommendedStays, saveToken })
+        .catch((err) => { stored = false; throw err; }));
 
-      send({
+      const delivered = send({
         type:         "done",
         requestId,
         editorial,
@@ -1009,16 +1045,27 @@ export async function POST(req: Request) {
         googleCalls:  counters.fetched,
       });
 
+      // Not stored and nobody listening: the itinerary is lost, which is our failure.
+      if (!stored && !delivered) {
+        await persist(writer!.fail("We couldn't finish preparing this itinerary. Please try again in a moment."));
+        await releaseCharge();
+        await releaseGuest();
+        await writeCostLog({ usage: finalMsg.usage, success: false, errorType: "store_failed" });
+        return;
+      }
+
       // ── Record the charged generation ────────────────────────────────────────
+      // Pass and subscription trips were reserved up front; a free trip is charged by the CostLog row.
+      try {
+        if (!userId)                          await confirmGuestTrip(ip!);
+        else if (source && source !== "free") await commitTrip(userId, requestId);
+      } catch (err) {
+        reportError(err, { where: "itinerary-stream", requestId, phase: "commit" });
+      }
       await writeCostLog({ usage: finalMsg.usage, success: true, errorType: null });
       if (userId) {
-        try {
-          // Premium: the credit was reserved up front. Free: the CostLog row above is the charge.
-          if (isPremium) await recordPremiumGeneration(userId);
-          else           await recordFreeGeneration(userId, user?.email);
-        } catch (err) {
-          console.error("[itinerary-stream] Failed to update generation counters:", err);
-        }
+        await recordGeneration(userId).catch((err) =>
+          console.error("[itinerary-stream] Failed to update generation counters:", err));
       }
 
     } catch (e) {
@@ -1055,6 +1102,7 @@ export async function POST(req: Request) {
         googleDetailsCalls: counters.usage.detailsFull + counters.usage.detailsBasic,
         success,
         errorType,
+        chargedTo:          success ? source : null,
       },
     }).catch((err) => console.error("[itinerary-stream] Failed to write CostLog:", err));
   }
@@ -1070,9 +1118,9 @@ export async function POST(req: Request) {
   }
 
   // The generation settles even after the client disconnects; a SIGTERM waits for it, and if the
-  // drain deadline passes first the generation is failed and refunded (instrumentation.ts).
+  // drain deadline passes first the generation is failed and released (instrumentation.ts).
   const unregisterShutdown = onShutdownTimeout(async () => {
-    // Success or failure is already underway: let its persist / refund / CostLog finish (within the
+    // Success or failure is already underway: let its persist / commit or release / CostLog finish (within the
     // cleanup budget) instead of letting the process exit in the middle of them.
     if (settled) return void await generation;
     errorTypeOverride = "shutdown";
