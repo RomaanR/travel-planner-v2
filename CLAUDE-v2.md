@@ -970,37 +970,23 @@ Webhook only listens to `checkout.session.completed` — all subscription/invoic
 
 ---
 
-## 12. Admin Dashboard (`/admin/metrics`)
+## 12. Admin Dashboard (`/admin/*`)
 
-Internal BI page — access controlled by `ADMIN_USER_ID` env var.
+Read-only internal dashboard built only from the database. Five server-rendered routes: `/admin/metrics` (overview), `/admin/users`, `/admin/costs`, `/admin/revenue`, `/admin/operations`.
 
-### Cost & Generation KPIs (existing)
-**KPI cards:** Total Spent · Total Generations · Avg Cost / Trip · Cache Hit Rate (`cacheHits / (cacheHits + cacheMisses)`)
+- **Gate (every page, before any query):** `const { userId } = await auth({ checkRevoked: true }); if (!isAdmin(userId)) notFound();` — enforced by `scripts/test-admin.mjs`. Do not move it to a layout, and do not add a `loading.tsx` (it would turn the 404 into a 200).
+- **Code:** pure logic in `src/lib/admin/model.ts`, queries in `src/lib/admin/queries.ts`, views (plain props) in `src/components/admin/`.
+- **Failure and load:** each section is isolated (inline error, never a 500); at most 3 sections query at once.
+- **Caching:** `force-dynamic`, noindex, disallowed in `robots.ts`, `NetworkOnly` in the service worker (support emails are shown).
 
-**Cost split section:** Claude vs Google with per-trip averages.
+### Definitions
 
-**Generation log table:** Last 200 rows, newest first. Cost colour-coding: green < $0.15, amber > $0.50. Cache column: `{hits}/{hits+misses}`.
-
-### Revenue KPIs (added Phase 13)
-
-Queries `stripe.checkout.sessions.list({ limit: 100, expand: ["data.payment_intent"] })`, filters `payment_status === "paid" && mode === "payment"`:
-
-- **Total Revenue** — sum of `session.amount_total / 100`
-- **Credits Sold** — count of paid sessions
-- **Gross Profit** — revenue minus estimated AI + Google costs
-- **Profit Margin** — gross profit / revenue
-
-### User Metrics (added Phase 13)
-
-Queries `prisma.userProfile.aggregate({ _sum: { availableCredits }, _avg: { availableCredits }, _count: true })`:
-
-- **Total Users** — profile row count
-- **Zero-Credit Users** — users with `availableCredits <= 0` (conversion targets)
-- **Avg Credits Remaining** — health metric
-
-### Recent Purchases Table (added Phase 13)
-
-Last 20 paid Stripe sessions with: timestamp, userId (from the `clerkUserId` metadata key, kept until Stripe is redone), amount paid, payment status.
+- **Period** (`?period=7d|30d|all`, default 30d): whole UTC days including today.
+- **Users:** `UserProfile` rows. Names and emails live in Cognito, not the database.
+- **DAU / WAU / MAU:** distinct userIds with a generation attempt (`CostLog`) or saved trip in the last 24 hours / 7 / 30 days. Activity, not logins. Guests (`null`) and deleted accounts (`tomb:`) are excluded.
+- **Generations:** every attempt, failed ones included. Success rate and average cost use the same set.
+- **Revenue:** paid USD invoices net of refunds; gross profit subtracts recorded model and Places cost.
+- **Raw SQL:** normalise date parameters with `::timestamptz AT TIME ZONE 'UTC'`.
 
 ---
 

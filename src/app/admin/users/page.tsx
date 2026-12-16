@@ -1,0 +1,24 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { auth, isAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import UsersView from "@/components/admin/UsersView";
+import { loadCredits, loadUsersTable } from "@/lib/admin/queries";
+import { adminSections } from "@/lib/admin/sections";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { robots: { index: false, follow: false } };
+
+export default async function AdminUsersPage() {
+  const { userId } = await auth({ checkRevoked: true });
+  if (!isAdmin(userId)) notFound();
+
+  const section = adminSections();
+  const [credits, users] = await Promise.all([
+    section("credits", () => loadCredits(prisma)),
+    section("users_table", () => loadUsersTable(prisma, new Date())),
+  ]);
+
+  return <UsersView credits={credits} users={users} />;
+}
