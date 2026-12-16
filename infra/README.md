@@ -155,11 +155,10 @@ The last command must show `www` as CAA only, no `*` record, and a `_...` valida
    `default     = false` to `default     = true`. Commit it on a branch, merge to `main` and `git pull` (an `infra/`
    change does not trigger a deploy). Never pass `-var cutover=...` in normal use after this.
 
-3. Run two tasks, then apply **straight away** (until the apply raises the autoscaling minimum, an idle service can
-   be scaled back to one):
+3. Run one task (launch choice; `min_capacity` in `infra/envs/prod/main.tf`), then apply:
 
    ```bash
-   aws ecs update-service --region us-east-2 --cluster travalbee --service travalbee-app --desired-count 2 > /dev/null
+   aws ecs update-service --region us-east-2 --cluster travalbee --service travalbee-app --desired-count 1 > /dev/null
    aws ecs wait services-stable --region us-east-2 --cluster travalbee --services travalbee-app
    cd "$(git rev-parse --show-toplevel)/infra/envs/prod"
    terraform plan -out=stage2.tfplan   # TF_VAR_alert_email set as above
