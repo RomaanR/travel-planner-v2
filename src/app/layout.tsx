@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Cormorant_Garamond, DM_Sans } from "next/font/google";
 import { Toaster } from "sonner";
 import CookieBanner from "@/components/CookieBanner";
+import ProfileGate from "@/components/account/ProfileGate";
 import { AuthProvider } from "@/lib/auth-client";
 import "./globals.css";
 
@@ -94,7 +95,10 @@ export default function RootLayout({
       <body className="bg-paper text-ink antialiased overflow-x-clip print:overflow-visible print:h-auto">
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: ORG_JSON_LD }} />
         <div className="w-full max-w-[100vw] overflow-x-clip relative print:overflow-visible print:h-auto print:block">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <ProfileGate />
+          {children}
+        </AuthProvider>
         </div>
         <Toaster
           position="bottom-right"

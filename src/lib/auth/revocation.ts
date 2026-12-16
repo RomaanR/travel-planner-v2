@@ -73,12 +73,15 @@ export function createRevocation(opts: RevocationOptions = {}) {
       }
     },
 
-    /** Marks `sub` revoked as of now, for 2 hours. Returns false (and logs once) when it could not be written. */
-    async markRevoked(sub: string): Promise<boolean> {
+    /**
+     * Marks `sub` revoked as of `at` (epoch seconds, default now), for 2 hours. Returns false (and logs once)
+     * when it could not be written.
+     */
+    async markRevoked(sub: string, at?: number): Promise<boolean> {
       try {
         const s = await store();
         if (!s) { warnOnce("not_configured"); return false; }
-        await withTimeout(s.set(revokedKey(sub), String(Math.floor(now() / 1000)), { ex: REVOKED_TTL_S }));
+        await withTimeout(s.set(revokedKey(sub), String(at ?? Math.floor(now() / 1000)), { ex: REVOKED_TTL_S }));
         return true;
       } catch (err) {
         warnOnce(err instanceof Error ? err.name : "error");
@@ -90,4 +93,4 @@ export function createRevocation(opts: RevocationOptions = {}) {
 
 const shared = createRevocation();
 export const isRevoked = (sub: string, iat?: number): Promise<boolean> => shared.isRevoked(sub, iat);
-export const markRevoked = (sub: string): Promise<boolean> => shared.markRevoked(sub);
+export const markRevoked = (sub: string, at?: number): Promise<boolean> => shared.markRevoked(sub, at);

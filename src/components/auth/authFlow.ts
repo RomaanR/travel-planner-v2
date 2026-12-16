@@ -10,7 +10,7 @@
 export type AuthErrorCode =
   | "BAD_REQUEST" | "INVALID_CREDENTIALS" | "USER_NOT_CONFIRMED" | "USER_EXISTS" | "INVALID_PASSWORD"
   | "CODE_MISMATCH" | "CODE_EXPIRED" | "RATE_LIMITED" | "ACCOUNT_USES_GOOGLE" | "CAPTCHA_FAILED"
-  | "DISPOSABLE_EMAIL" | "UNAVAILABLE" | "CSRF" | "REAUTH_REQUIRED";
+  | "DISPOSABLE_EMAIL" | "UNAVAILABLE" | "CSRF" | "REAUTH_REQUIRED" | "VALIDATION" | "USERNAME_TAKEN";
 
 const MESSAGES: Record<AuthErrorCode, string> = {
   BAD_REQUEST: "Something went wrong. Please check your details and try again.",
@@ -27,6 +27,8 @@ const MESSAGES: Record<AuthErrorCode, string> = {
   UNAVAILABLE: "Service temporarily unavailable. Please try again.",
   CSRF: "Something went wrong. Please refresh the page and try again.",
   REAUTH_REQUIRED: "For your security, please sign in again, then retry.",
+  VALIDATION: "Please check the highlighted fields.",
+  USERNAME_TAKEN: "That username is taken. Please choose another.",
 };
 
 export function isAuthErrorCode(value: unknown): value is AuthErrorCode {
@@ -144,7 +146,8 @@ export type ResponseLike = { ok: boolean; status: number; json(): Promise<unknow
 export type FetchLike = (input: string, init?: Record<string, unknown>) => Promise<ResponseLike>;
 
 export type AuthSuccess = { ok: true } & Record<string, unknown>;
-export type AuthFailure = { ok: false; code: AuthErrorCode; message: string };
+/** `fields` comes with VALIDATION only; show its texts through serverFieldErrors (profileForm.ts). */
+export type AuthFailure = { ok: false; code: AuthErrorCode; message: string; fields?: Record<string, unknown> };
 export type AuthResult = AuthSuccess | AuthFailure;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -161,7 +164,7 @@ function codeFromStatus(status: number): AuthErrorCode {
 }
 
 /**
- * POST JSON to an auth route. Never throws. A network failure, an unreadable body or a 5xx is
+ * Send JSON (POST unless told otherwise) to an auth or account route. Never throws. A network failure, an unreadable body or a 5xx is
  * UNAVAILABLE. `message` is always our own copy for the code; whatever text the server sent is dropped.
  * No Origin header is set by hand: browsers send it.
  */
@@ -169,11 +172,12 @@ export async function authFetch(
   path: string,
   body: Record<string, unknown>,
   fetchImpl: FetchLike = (input, init) => fetch(input, init as RequestInit),
+  method: "POST" | "PUT" = "POST",
 ): Promise<AuthResult> {
   let res: ResponseLike;
   try {
     res = await fetchImpl(path, {
-      method: "POST",
+      method,
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -188,7 +192,9 @@ export async function authFetch(
     data = null;
   }
   if (res.ok && isRecord(data) && data.ok === true) return { ...data, ok: true };
-  if (isRecord(data) && data.ok === false && isAuthErrorCode(data.code)) return failure(data.code);
+  if (isRecord(data) && data.ok === false && isAuthErrorCode(data.code)) {
+    return isRecord(data.fields) ? { ...failure(data.code), fields: data.fields } : failure(data.code);
+  }
   return failure(res.ok ? "UNAVAILABLE" : codeFromStatus(res.status));
 }
 

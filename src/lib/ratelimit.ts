@@ -375,6 +375,30 @@ export const codeVerifyRatelimit = new Ratelimit({
   prefix:    "travalbee:auth:code-verify",
 });
 
+// ─── Account profile ──────────────────────────────────────────────────────────
+// All fail closed. The username check is public, so it is keyed by IP; the others by user id.
+export const usernameCheckRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(30, "10 m"),
+  analytics: false,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:account:username-check",
+});
+export const profileWriteRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(20, "1 h"),
+  analytics: false,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:account:profile-write",
+});
+export const passwordChangeRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(5, "15 m"),
+  analytics: false,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:account:password",
+});
+
 /** allowed: let the request continue. unavailable: Redis could not answer (allowed then depends on the mode). */
 export type LimitOutcome = { allowed: boolean; unavailable: boolean };
 type LimiterLike = { limit(key: string): Promise<{ success: boolean; reason?: string }> };
@@ -429,3 +453,9 @@ export const limitSignInIp = (ip: string, limiter: LimiterLike = signInIpRatelim
   limitWithKey(limiter, () => ipLimitKey(ip), "open");
 export const limitSignInEmail = (email: string, limiter: LimiterLike = signInEmailRatelimit) =>
   limitWithKey(limiter, () => tombstoneKeyFromEnv(email), "open");
+export const limitUsernameCheck = (ip: string, limiter: LimiterLike = usernameCheckRatelimit) =>
+  limitWithKey(limiter, () => ipLimitKey(ip), "closed");
+export const limitProfileWrite = (userId: string, limiter: LimiterLike = profileWriteRatelimit) =>
+  limitWithKey(limiter, () => userId, "closed");
+export const limitPasswordChange = (userId: string, limiter: LimiterLike = passwordChangeRatelimit) =>
+  limitWithKey(limiter, () => userId, "closed");

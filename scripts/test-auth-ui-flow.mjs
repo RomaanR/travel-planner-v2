@@ -11,7 +11,7 @@ import {
 
 const CODES = [
   "BAD_REQUEST", "INVALID_CREDENTIALS", "USER_NOT_CONFIRMED", "USER_EXISTS", "INVALID_PASSWORD", "CODE_MISMATCH", "CODE_EXPIRED",
-  "RATE_LIMITED", "ACCOUNT_USES_GOOGLE", "CAPTCHA_FAILED", "DISPOSABLE_EMAIL", "UNAVAILABLE", "CSRF", "REAUTH_REQUIRED",
+  "RATE_LIMITED", "ACCOUNT_USES_GOOGLE", "CAPTCHA_FAILED", "DISPOSABLE_EMAIL", "UNAVAILABLE", "CSRF", "REAUTH_REQUIRED", "VALIDATION", "USERNAME_TAKEN",
 ];
 
 const jsonRes = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
@@ -147,6 +147,17 @@ test("authFetch: undefined optional fields are not sent (no turnstileToken when 
     return jsonRes(200, { ok: true });
   });
   assert.equal("turnstileToken" in JSON.parse(body), false);
+});
+
+test("authFetch: PUT when asked, and VALIDATION keeps its field names", async () => {
+  let method;
+  const fields = { phone: "x" };
+  const res = await authFetch("/api/account/profile", {}, async (_u, init) => {
+    method = init.method;
+    return jsonRes(400, { ok: false, code: "VALIDATION", message: "raw server text", fields });
+  }, "PUT");
+  assert.equal(method, "PUT");
+  assert.deepEqual(res, { ok: false, code: "VALIDATION", message: messageForCode("VALIDATION"), fields });
 });
 
 test("authFetch: a network failure is UNAVAILABLE and never throws", async () => {

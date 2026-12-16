@@ -61,6 +61,27 @@ model UserProfile {
   updatedAt        DateTime @updatedAt
 }
 
+// Details a user gives about themselves. Kept apart from UserProfile (billing) with no relation to it, so
+// generation, billing and sign-in work without this table. A row means the profile is complete.
+// SQL: docs/sql/2026-12-account-profile.sql.
+model AccountProfile {
+  userId                  String    @id // Cognito sub
+  firstName               String
+  lastName                String
+  username                String // display only, never used to sign in
+  usernameKey             String    @unique // lower(username): usernames are unique ignoring case
+  phone                   String? // E.164, not verified
+  country                 String? // ISO 3166-1 alpha-2
+  termsVersion            String
+  privacyVersion          String
+  termsAcceptedAt         DateTime
+  marketingOptIn          Boolean   @default(false)
+  marketingConsentAt      DateTime? // when marketingOptIn was last given or withdrawn
+  marketingConsentVersion String?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @default(now()) @updatedAt
+}
+
 model CostLog {
   id             String   @id @default(uuid())
   userId         String? // Cognito sub — null if unauthenticated

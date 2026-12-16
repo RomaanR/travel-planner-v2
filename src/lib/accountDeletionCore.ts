@@ -3,7 +3,7 @@
 //
 // - Cancels any live Stripe subscription, so a deleted account is never billed again. Dormant while
 //   Stripe is not configured (no STRIPE_SECRET_KEY): nothing is called then.
-// - Deletes saved trips and the user profile.
+// - Deletes saved trips, the user profile and the account details (name, username, phone, consents).
 // - Re-keys cost logs to the email tombstone (anonymous for unit-economics reporting, but still counted
 //   by the free-credit rule); without an email they are detached (userId = null). Without a pepper they
 //   are detached only outside production: in production the deletion is refused (DeletionRefusedError).
@@ -31,6 +31,8 @@ export type DeletionDeps = {
     /** The deletes and the tombstone update run as one transaction, in this order. */
     deleteInTransaction(userId: string, costLogOwner: string | null): Promise<void>;
   };
+  /** Removes the AccountProfile row. Kept out of the transaction, so a missing table cannot block deletion. */
+  deleteAccountProfile(userId: string): Promise<unknown>;
   stripeConfigured(): boolean;
   stripe: {
     subscriptions: {
@@ -68,6 +70,13 @@ export async function deleteUserDataWith(deps: DeletionDeps, userId: string, ema
         }
       }
     }
+  }
+
+  try {
+    await deps.deleteAccountProfile(userId);
+  } catch (err) {
+    // P2021: the table has not been created yet, so there is nothing of theirs in it.
+    if ((err as { code?: unknown } | null)?.code !== "P2021") throw err;
   }
 
   await deps.prisma.deleteInTransaction(userId, costLogOwner);

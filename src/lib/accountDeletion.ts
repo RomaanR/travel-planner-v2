@@ -23,6 +23,7 @@ export async function deleteUserData(userId: string, email?: string | null): Pro
           ]);
         },
       },
+      deleteAccountProfile: (id) => prisma.accountProfile.deleteMany({ where: { userId: id } }),
       stripeConfigured: () => !!process.env.STRIPE_SECRET_KEY,
       stripe,
       blockingStatuses: BLOCKING_SUBSCRIPTION_STATUSES,

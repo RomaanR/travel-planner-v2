@@ -2,7 +2,9 @@
 // no Cognito, Redis or database. Run: node --test scripts/test-auth-server-delete.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { handleDeleteAccount, REAUTH_MAX_AGE_S } from "../src/lib/account/deleteAccountHandler.ts";
+import { deleteUserDataWith } from "../src/lib/accountDeletionCore.ts";
 import { PROD_ENV } from "./auth-test-helpers.mjs";
 
 const NOW = 1_800_000_000_000;
@@ -220,4 +222,72 @@ test("the body is read with the bounded reader: a valid password inside a body o
   assert.ok(!h2.names().includes("signIn"));
   // and a normal body still works
   assert.equal((await handleDeleteAccount(request(), harness().deps)).status, 200);
+});
+
+// ─── account details (AccountProfile) ─────────────────────────────────────────
+
+/** The real data step behind the handler, with a fake database and Stripe. */
+function withData({ profileError, stripeError, noTombstone = false } = {}) {
+  const steps = [];
+  const data = {
+    prisma: {
+      userProfile: { findUnique: async () => ({ stripeCustomerId: "cus_1" }) },
+      deleteInTransaction: async () => { steps.push("transaction"); },
+    },
+    deleteAccountProfile: async (userId) => {
+      steps.push(`profile:${userId}`);
+      if (profileError) throw profileError;
+    },
+    stripeConfigured: () => true,
+    stripe: {
+      subscriptions: {
+        list: async () => { steps.push("stripe"); if (stripeError) throw stripeError; return { data: [] }; },
+        cancel: async () => {},
+      },
+    },
+    blockingStatuses: [],
+    tombstoneKey: async () => (noTombstone ? null : "tomb:x"),
+    strict: () => true,
+    log: () => {},
+  };
+  const h = harness();
+  h.deps.deleteUserData = (id, email) => deleteUserDataWith(data, id, email);
+  return { ...h, steps };
+}
+
+test("deletion removes the account details, after Stripe and before the other rows", async () => {
+  const h = withData();
+  const res = await handleDeleteAccount(request(), h.deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(h.steps, ["stripe", `profile:${SUB}`, "transaction"]);
+});
+
+test("deletion tolerates a missing AccountProfile table (P2021)", async () => {
+  const h = withData({ profileError: Object.assign(new Error("no table"), { code: "P2021" }) });
+  const res = await handleDeleteAccount(request(), h.deps);
+  assert.equal(res.status, 200);
+  assert.ok(h.steps.includes("transaction") && h.names().includes("adminDelete"));
+});
+
+test("any other failure removing the details aborts the deletion, so it can be retried", async () => {
+  for (const code of ["P1001", "P2022", undefined]) {
+    const h = withData({ profileError: Object.assign(new Error("boom"), { code }) });
+    const res = await handleDeleteAccount(request(), h.deps);
+    assert.equal(res.status, 503, String(code));
+    assert.ok(!h.steps.includes("transaction") && !h.names().includes("adminDelete"));
+  }
+});
+
+test("a refused deletion or a Stripe failure leaves the account details alone", async () => {
+  for (const options of [{ noTombstone: true }, { stripeError: new Error("stripe down") }]) {
+    const h = withData(options);
+    assert.equal((await handleDeleteAccount(request(), h.deps)).status, 503);
+    assert.ok(!h.steps.some((s) => s.startsWith("profile:")));
+  }
+});
+
+test("the real wiring deletes the AccountProfile row by user id, outside the transaction", () => {
+  const src = readFileSync(new URL("../src/lib/accountDeletion.ts", import.meta.url), "utf8");
+  assert.match(src, /deleteAccountProfile: \(id\) => prisma\.accountProfile\.deleteMany\(\{ where: \{ userId: id \} \}\)/);
+  assert.doesNotMatch(src.match(/\$transaction\(\[([\s\S]*?)\]\)/)[1], /accountProfile/);
 });

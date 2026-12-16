@@ -154,6 +154,15 @@ export function createCognitoClient(opts: CognitoClientOptions = {}) {
       });
     },
 
+    /** Changes a signed-in user's password. The access token is the proof, so no SECRET_HASH is sent. */
+    async changePassword(p: { accessToken: string; previousPassword: string; proposedPassword: string }): Promise<void> {
+      await call(
+        "ChangePassword",
+        { AccessToken: p.accessToken, PreviousPassword: p.previousPassword, ProposedPassword: p.proposedPassword },
+        config(),
+      );
+    },
+
     /** Revokes a refresh token (and the access tokens issued from it). Authenticates with the client secret. */
     async revokeToken(p: { refreshToken: string }): Promise<void> {
       const cfg = config();

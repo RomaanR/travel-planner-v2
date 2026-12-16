@@ -52,6 +52,8 @@ test("spend and mutation routes ask for the revocation check", () => {
     "src/app/api/trips/[id]/route.ts",
     "src/app/api/user/profile/route.ts",
     "src/app/api/account/delete/route.ts",
+    "src/app/api/account/profile/route.ts",
+    "src/app/api/account/password/route.ts",
   ]) {
     assert.match(read(rel), /checkRevoked:\s*true/, rel);
   }

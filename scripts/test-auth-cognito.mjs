@@ -106,6 +106,16 @@ test("RevokeToken authenticates with ClientSecret, not SECRET_HASH", async () =>
   assert.deepEqual(f.calls[0].body, { Token: "refresh-tok", ClientId: CLIENT_ID, ClientSecret: CLIENT_SECRET });
 });
 
+test("ChangePassword: the access token and both passwords, no SECRET_HASH or client id", async () => {
+  const f = fakeFetch({ json: {} });
+  await client(f).changePassword({ accessToken: "acc.tok.en", previousPassword: "Old-Pw-1234567", proposedPassword: "New-Pw-1234567" });
+  const [{ init, body }] = f.calls;
+  assert.equal(init.headers["X-Amz-Target"], "AWSCognitoIdentityProviderService.ChangePassword");
+  assert.deepEqual(body, { AccessToken: "acc.tok.en", PreviousPassword: "Old-Pw-1234567", ProposedPassword: "New-Pw-1234567" });
+  const refused = client(fakeFetch({ status: 400, json: { __type: "NotAuthorizedException" } }));
+  await assert.rejects(refused.changePassword({ accessToken: "a", previousPassword: "b", proposedPassword: "c" }), (e) => e.code === "INVALID_CREDENTIALS");
+});
+
 test("a challenge or an empty result is an error, not tokens", async () => {
   await assert.rejects(client(fakeFetch({ json: { ChallengeName: "NEW_PASSWORD_REQUIRED" } })).signInWithPassword({ email: "a@b.co", password: "x" }), (e) => e instanceof CognitoError && e.code === "UNKNOWN");
 });

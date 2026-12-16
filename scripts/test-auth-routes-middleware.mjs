@@ -134,6 +134,17 @@ test("sign-out everywhere: an expired ID cookie works after the middleware refre
   assert.equal(stale.status, 401);
 });
 
+test("password change: the refresh reaches the handler but sets no competing cookie", async () => {
+  const fresh = await makeToken();
+  const decision = await decide({ pathname: "/api/account/password", cookieHeader: await expiredWithRefresh(), fetch: refreshFetch(fresh) });
+  assert.deepEqual(decision.setCookies, []);
+  assert.equal(decision.requestCookieHeader, `${ID}=${fresh}; ${RT}=refresh-1`);
+  assert.equal(runs("/api/account/password"), true);
+  // other account routes keep the refreshed cookie
+  const profile = await decide({ pathname: "/api/account/profile", cookieHeader: await expiredWithRefresh(), fetch: refreshFetch(fresh) });
+  assert.equal(profile.setCookies.length, 1);
+});
+
 test("middleware(): /api/auth/session gets the refreshed Set-Cookie and the rewritten request Cookie header", async () => {
   const saved = { ...process.env };
   const realFetch = globalThis.fetch;

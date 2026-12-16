@@ -114,6 +114,7 @@ function deletionHarness({ stripeKey = true, customer = "cus_1", subs = [], tomb
         for (const l of state.logs) if (l.userId === userId) l.userId = owner;
       },
     },
+    deleteAccountProfile: async () => {},
     stripeConfigured: () => stripeKey,
     stripe: { subscriptions: { list: async () => ({ data: subs }), cancel: async (id) => { calls.push(["cancel", id]); } } },
     blockingStatuses: ["active", "past_due"],

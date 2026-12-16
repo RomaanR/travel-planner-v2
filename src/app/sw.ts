@@ -27,6 +27,11 @@ const serwist = new Serwist({
       matcher: ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith("/admin"),
       handler: new NetworkOnly(),
     },
+    // Account and welcome pages (HTML and RSC) carry personal details: never keep a copy either
+    {
+      matcher: ({ sameOrigin, url }) => sameOrigin && (url.pathname.startsWith("/account") || url.pathname.startsWith("/welcome")),
+      handler: new NetworkOnly(),
+    },
     // Google Places photo cache — destination images on /trips cards and location cards
     {
       matcher: /^https:\/\/maps\.googleapis\.com\/maps\/api\/place\/photo/,
