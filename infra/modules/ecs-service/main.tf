@@ -58,13 +58,13 @@ variable "desired_count" {
 }
 
 variable "cutover" {
-  description = "false: autoscaling minimum 0 (service not forced up, no image yet). true: minimum is max(2, min_capacity)."
+  description = "false: autoscaling minimum 0 (service not forced up, no image yet). true: minimum is min_capacity."
   type        = bool
   default     = false
 }
 
 variable "min_capacity" {
-  description = "Autoscaling minimum once cutover is true (at least 2: two tasks across two AZs)."
+  description = "Autoscaling minimum once cutover is true. 2 puts tasks in two AZs; 1 means an outage while a failed task is replaced."
   type        = number
   default     = 2
 }
@@ -403,7 +403,7 @@ resource "aws_appautoscaling_target" "app" {
   resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.app.name}"
   // Target tracking scales an idle service (0 tasks, no CPU data) to the minimum, so a service that
   // is serving traffic needs BOTH cutover = true and a nonzero desired count; otherwise it ends at 0.
-  min_capacity = var.cutover ? max(2, var.min_capacity) : 0
+  min_capacity = var.cutover ? var.min_capacity : 0
   max_capacity = var.max_capacity
 }
 

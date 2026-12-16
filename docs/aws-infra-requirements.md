@@ -130,7 +130,7 @@ reach the app even when they are not part of the cache key.
   That needs no security group rule, but the service needs `enableExecuteCommand` and the task role the `ssmmessages`
   permissions (both set). The rule stays as defence in depth against CloudFront forwarding the path (the catch-all
   `/api/*` behaviour does, so a missing CloudFront behaviour is not a control).
-- Run at least two tasks across two AZs; `HOSTNAME=0.0.0.0`, port 3000.
+- Run at least two tasks across two AZs (launch runs one, to save cost: raise `min_capacity` to 2 for failover); `HOSTNAME=0.0.0.0`, port 3000.
 - **Names (Terraform `ecs-service`).** Cluster `travalbee`, service and task family `travalbee-app`, container `app`, log
   group `/ecs/travalbee-app` (30 days), roles `travalbee-task-execution` and `travalbee-task`. Container Insights is
   off (billed per metric). The service is created with `desired_count` 0 and autoscaling minimum 0 (no image

@@ -5,9 +5,9 @@
 // At cutover (runbook: infra/README.md) flip this default to true and commit it, rather than passing
 // -var: a later apply without the flag would otherwise move the apex back to Vercel and undo the rest.
 variable "cutover" {
-  description = "true: apex and www point to CloudFront, autoscaling minimum 2 tasks, cron schedules and alarms on, ALB deletion protection on."
+  description = "true: apex and www point to CloudFront, autoscaling minimum on (min_capacity below), cron schedules and alarms on, ALB deletion protection on."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "alert_email" {
@@ -227,6 +227,7 @@ module "alb" {
 // scripts/set-google-idp.ps1 reads it) and the two unused CLERK_* parameters. Those parameters still exist
 // because earlier task definition revisions reference them (a task cannot start without them); remove them from
 // modules/secrets in a later change, once a deploy has rolled out a revision without them.
+// min_capacity = 1 saves cost at launch: the site is down while a failed task is replaced. Raise to 2 for failover.
 module "ecs_service" {
   source                   = "../../modules/ecs-service"
   name                     = local.project
@@ -237,6 +238,7 @@ module "ecs_service" {
   target_group_arn         = module.alb.target_group_arn
   desired_count            = 0
   cutover                  = var.cutover
+  min_capacity             = 1
   secrets                  = { for k, arn in module.secrets.parameter_arns : k => arn if !contains(["ORIGIN_VERIFY", "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "CLERK_SECRET_KEY", "CLERK_WEBHOOK_SECRET"], k) }
   secrets_read_policy_json = module.secrets.read_policy_json
   ses_identity_arn         = module.ses.identity_arn
