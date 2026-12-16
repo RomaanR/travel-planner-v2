@@ -84,7 +84,7 @@ test("middleware matcher: session-free routes are excluded, everything that may 
   const res = sources.map((s) => pathToRegexp(s));
   const hit = (p) => res.some((r) => r.test(p));
   const excluded = ["/api/health", "/api/ready", "/api/events", "/api/support", "/api/photo", "/api/staticmap", "/api/stripe/webhook",
-    "/api/webhooks/clerk", "/api/webhooks/anything", "/api/cron/cleanup", "/api/cron/news", "/_next/static/x.js", "/favicon.ico",
+    "/api/webhooks/anything", "/api/cron/cleanup", "/api/cron/news", "/_next/static/x.js", "/favicon.ico",
     // never a Set-Cookie on the CloudFront-cached /news pages; the auth routes manage their own cookies
     "/news", "/news/x", "/api/auth", "/api/auth/sign-up", "/api/auth/google/start", "/sitemap.xml", "/robots.txt", "/sw.js"];
   const included = ["/", "/trips", "/trips/abc", "/dashboard", "/curate", "/pricing", "/shared/abc", "/admin/metrics",

@@ -2,7 +2,7 @@
 // key) under <path_prefix>/<NAME>. Non-secret configuration stays in the ECS task definition.
 // Goal: secret values stay OUT of Terraform state. Three kinds:
 //
-//  1. Owner-supplied (database URLs, Stripe, Clerk, Upstash, Google key, ...): created with the
+//  1. Owner-supplied (database URLs, Stripe, Upstash, Google key, ...): created with the
 //     write-only argument value_wo = "PLACEHOLDER-set-me" and a fixed value_wo_version. A write-only
 //     value is never stored in state or plan, and the provider clears `value` on every refresh when
 //     value_wo is used (has_value_wo), so the real value the owner sets later with
@@ -48,9 +48,9 @@ variable "owner_secrets" {
   type        = set(string)
   default = [
     "ADMIN_USER_ID",
-    "ANTHROPIC_API_KEY", // used only while LLM_PROVIDER=anthropic (Bedrock needs no key)
-    "CLERK_SECRET_KEY",
-    "CLERK_WEBHOOK_SECRET",
+    "ANTHROPIC_API_KEY",    // used only while LLM_PROVIDER=anthropic (Bedrock needs no key)
+    "CLERK_SECRET_KEY",     // unused and not in the task; kept until no running task definition references it,
+    "CLERK_WEBHOOK_SECRET", // then delete both lines (see envs/prod)
     "DATABASE_URL",
     "DIRECT_URL",
     "GOOGLE_OAUTH_CLIENT_ID",     // script only (scripts/set-google-idp.ps1), not in the task

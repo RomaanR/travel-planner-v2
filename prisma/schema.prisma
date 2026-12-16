@@ -51,7 +51,7 @@ model PlaceCache {
 }
 
 model UserProfile {
-  id               String   @id // Clerk userId
+  id               String   @id // Cognito sub
   availableCredits Int      @default(5) // premium: the balance (10 + bonus per paid period, reserved per generation). free: a reporting snapshot only — see src/lib/credits.ts
   bonusCredits     Int      @default(0) // manually granted extra credits — stacks on the free and premium allowance; set in Supabase directly
   totalGenerations Int      @default(0) // incremented on every successful AI generation (saved or not)
@@ -63,7 +63,7 @@ model UserProfile {
 
 model CostLog {
   id             String   @id @default(uuid())
-  userId         String? // Clerk userId — null if unauthenticated
+  userId         String? // Cognito sub — null if unauthenticated
   destination    String
   inputTokens    Int      @default(0) // exact Anthropic input token count
   outputTokens   Int      @default(0) // exact Anthropic output token count (text only)
@@ -102,7 +102,7 @@ model StripeEvent {
 // so out-of-order webhook delivery cannot leave a stale status behind.
 model Subscription {
   id                 String    @id // Stripe subscription ID ("sub_...")
-  userId             String // Clerk userId
+  userId             String // Cognito sub
   stripeCustomerId   String
   status             String // Stripe status: active | trialing | past_due | unpaid | canceled | incomplete | incomplete_expired | paused
   priceId            String?

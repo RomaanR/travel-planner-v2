@@ -31,7 +31,7 @@ generates the secret without storing it in state (write-only), so it cannot be p
 
 - Call the public hostname (through CloudFront), not the ALB directly: the origin only accepts CloudFront.
   CloudFront must forward the `Authorization` header for `/api/*` (the origin request policy used for the app
-  already does, since the API relies on it for Clerk). The Lambda needs outbound internet access (NAT or a public
+  already does). The Lambda needs outbound internet access (NAT or a public
   subnet), or run it outside a VPC.
 - **Both endpoints answer `202` immediately and do the work in the background.** The news ingest takes about
   17 s, which is long for a Lambda that only has to start the job and for any HTTP client with a short timeout, and

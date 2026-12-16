@@ -1,6 +1,6 @@
 # ADR-0015: Identity: Cognito with a UserIdentity mapping table
 
-- **Status:** Proposed
+- **Status:** Superseded by `docs/COGNITO_MIGRATION_PLAN.md` (fresh start: no `UserIdentity` table, no `AUTH_PROVIDER` switch; Clerk has been removed)
 - **Date:** 2026-12-13
 - **Deciders:** Owner (solutions architect)
 

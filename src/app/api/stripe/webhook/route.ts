@@ -55,8 +55,8 @@ async function prepare(event: Stripe.Event): Promise<BillingWrite | null> {
 }
 
 // Only a unique violation on the StripeEvent row means "already processed".
-// Any other unique violation (e.g. a UserProfile created concurrently by the
-// Clerk webhook) must return 500 so Stripe retries the event.
+// Any other unique violation (e.g. a UserProfile created concurrently at
+// sign-in) must return 500 so Stripe retries the event.
 function isDuplicateEvent(err: unknown): boolean {
   if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== "P2002") return false;
   const target = err.meta?.target;

@@ -1,5 +1,5 @@
 // Server-side auth facade (Node runtime): the one place server code asks "who is this?".
-// Same shape as Clerk's auth(), so existing call sites change by import only.
+// auth() returns { userId }, so call sites stay independent of the identity provider.
 //
 // PUBLIC API
 //   auth(): Promise<{ userId: string | null }>

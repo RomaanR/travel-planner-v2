@@ -23,7 +23,7 @@ export default function PrivacyPage() {
           <div className="space-y-8 font-sans text-sm text-ink-light leading-relaxed">
 
             <p>
-              <strong className="text-ink">Last updated: 1 May 2026</strong>
+              <strong className="text-ink">Last updated: 16 December 2026</strong>
             </p>
 
             <p>
@@ -64,7 +64,7 @@ export default function PrivacyPage() {
                   <ul className="list-disc pl-5 space-y-1">
                     <li>Email address (provided through our sign-in provider)</li>
                     <li>A unique account identifier</li>
-                    <li>If you sign in using a social login provider, your name and profile photo as returned by that provider</li>
+                    <li>If you choose to sign in with Google, your name and profile photo as returned by Google</li>
                   </ul>
                 </div>
 
@@ -96,7 +96,7 @@ export default function PrivacyPage() {
                     <li>IP address, browser type, device type, and operating system</li>
                     <li>Request timestamps and pages visited</li>
                     <li>Anonymised first-party usage events (for example a button clicked or an itinerary completed), recorded in our own server logs without your IP address or account identifier &mdash; no cross-site tracking</li>
-                    <li>Short-lived security counters, keyed by user identifier or IP address, used to prevent abuse and automatically expiring after one hour</li>
+                    <li>Short-lived security counters, keyed by your user identifier, IP address or a keyed hash of your email address, used to prevent abuse and enforce fair-use limits. They expire automatically, within about two days at most</li>
                   </ul>
                 </div>
 
@@ -196,6 +196,15 @@ export default function PrivacyPage() {
                 that policy also applies to the data it handles.
               </p>
               <p className="mt-3">
+                Account sign-in is provided by Amazon Web Services (Amazon Cognito), which
+                processes your email address and sign-in details for us. If you choose to sign
+                in with Google, Google verifies your identity and shares your email address,
+                name and profile photo with us. When you create an account or reset your
+                password, we use Cloudflare Turnstile, a bot check, to help block automated
+                abuse; Cloudflare receives your IP address and technical information about your
+                browser to carry out that check.
+              </p>
+              <p className="mt-3">
                 Some hotel links on TravalBee are affiliate links. If you book through one,
                 we may earn a commission at no extra cost to you. Booking partners receive
                 only standard browser information, such as the page you came from, and not
@@ -233,9 +242,22 @@ export default function PrivacyPage() {
                 <li>
                   <strong className="text-ink">Account &amp; itinerary data:</strong>{" "}
                   retained for as long as your account is active. If you request deletion of
-                  your account, all personal data and associated itineraries will be
-                  permanently removed from our database within{" "}
-                  <strong className="text-ink">30 days</strong>.
+                  your account, your sign-in account, profile and saved itineraries will be
+                  permanently removed within{" "}
+                  <strong className="text-ink">30 days</strong>. Some records are kept, as
+                  described in the points below.
+                </li>
+                <li>
+                  <strong className="text-ink">Billing and transaction records:</strong>{" "}
+                  records such as subscriptions, invoices and payment disputes are kept as
+                  needed for accounting and legal obligations, including after your account
+                  is deleted.
+                </li>
+                <li>
+                  <strong className="text-ink">After account deletion:</strong>{" "}
+                  we keep a one-way keyed hash of your email address, attached to past usage
+                  records, for up to about 31 days. It is used only to stop the free allowance
+                  being reset by deleting an account and creating it again, and is then removed.
                 </li>
                 <li>
                   <strong className="text-ink">Temporary technical data:</strong>{" "}
@@ -243,12 +265,13 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Security counters:</strong>{" "}
-                  expire automatically after 1 hour.
+                  expire automatically, within about two days at most.
                 </li>
                 <li>
                   <strong className="text-ink">Usage records:</strong>{" "}
                   retained for internal financial record-keeping. These logs contain
-                  destination names and aggregate cost figures but no other personal data.
+                  destination names and aggregate cost figures but no other personal data,
+                  apart from the email hash above while it is kept.
                 </li>
                 <li>
                   <strong className="text-ink">Infrastructure and provider logs:</strong>{" "}
@@ -314,11 +337,13 @@ export default function PrivacyPage() {
                 <div>
                   <p className="font-semibold text-ink">Right to Erasure (&quot;Right to be Forgotten&quot;)</p>
                   <p>
-                    You can request the deletion of your account and all personal data we hold
+                    You can request the deletion of your account and the personal data we hold
                     about you. We will process this within{" "}
                     <strong className="text-ink">30 days</strong> and confirm once complete.
-                    Note that anonymised data (e.g., aggregate usage records with no personal
-                    identifiers) is not subject to erasure requests.
+                    Billing and transaction records are kept as needed for accounting and legal
+                    obligations, and the other records described in section 6 are kept for the
+                    periods stated there. Note that anonymised data (e.g., aggregate usage
+                    records with no personal identifiers) is not subject to erasure requests.
                   </p>
                 </div>
                 <div>
@@ -368,7 +393,7 @@ export default function PrivacyPage() {
               </h2>
               <p className="mb-3">
                 To exercise any of the rights listed above — including requesting deletion of
-                your account and all associated data — please email us at:
+                your account and associated data — please email us at:
               </p>
               <p className="mb-3">
                 <a

@@ -97,7 +97,7 @@ before(async () => { srv = await start(); });
 after(() => srv.stop());
 
 test("legitimate traffic: small bodies anywhere, save-sized bodies (up to 1,000,000 bytes) on /itinerary, content-length and chunked", async () => {
-  for (const [path, bytes] of [["/", 10 * 1024], ["/", 60 * 1024], ["/itinerary", 10 * 1024], ["/itinerary", 900_000], ["/itinerary", 1_000_000], ["/api/stripe/webhook", 500 * 1024], ["/api/webhooks/clerk", 100 * 1024]]) {
+  for (const [path, bytes] of [["/", 10 * 1024], ["/", 60 * 1024], ["/itinerary", 10 * 1024], ["/itinerary", 900_000], ["/itinerary", 1_000_000], ["/api/stripe/webhook", 500 * 1024]]) {
     for (const chunked of [false, true]) {
       const r = await post(srv.port, bytes, { chunked, path });
       assert.equal(r.status, 200, `${path} ${bytes} chunked=${chunked}`);
