@@ -3452,7 +3452,7 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 
 #### December 16, 2026 — Four-tier pricing: Free, Trip Pass, Monthly, Annual
 
-**Status:** built and unit-tested; not deployed, never run against a real database or Stripe. Checkout stays off (`CHECKOUT_ENABLED = false`). Replaces the Premium plan and every "credits" rule described above. Setup and owner test plan: [`docs/stripe-setup.md`](docs/stripe-setup.md). **Apply [`docs/sql/2026-12-pricing.sql`](docs/sql/2026-12-pricing.sql) BEFORE MERGING to `main`** (a merge deploys automatically).
+**Status (superseded Dec 17):** built and unit-tested; not deployed, never run against a real database or Stripe. Checkout stays off (`CHECKOUT_ENABLED = false`). Replaces the Premium plan and every "credits" rule described above. Setup and owner test plan: [`docs/stripe-setup.md`](docs/stripe-setup.md). **Apply [`docs/sql/2026-12-pricing.sql`](docs/sql/2026-12-pricing.sql) BEFORE MERGING to `main`** (a merge deploys automatically).
 
 | Tier | Price | Trips | Max days |
 |------|-------|-------|----------|
@@ -3467,7 +3467,7 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 - **Reserve, commit, release:** reserved in one transaction under `pg_advisory_xact_lock` before generating; committed on success; released on every failure path, SIGTERM included. An uncommitted charge frees itself after 15 minutes. A free trip is charged by its `CostLog` row and kept single by the one-generation-at-a-time Redis lock.
 - **Stripe:** inline `price_data` (no price ids). Trip Passes are `TripPass` rows keyed by PaymentIntent id, rebuilt from current Stripe state on purchase, refund and dispute events, in any order. Full refund or open/lost dispute revokes; a won dispute restores. A fully refunded current subscription invoice gives 0 subscription trips. Production ignores test-mode events while checkout is off.
 - **Subscription months** are computed when asked (no cron): a monthly period is one window, an annual one is cut monthly from its start. Plan trips also need a paid invoice for the current period; unpaid, `past_due` or refunded means 0, with no carry-over.
-- **Local test switch:** `NEXT_PUBLIC_CHECKOUT_TEST=true` (development builds and `sk_test_` keys only).
+- **Local test switch (superseded Dec 17):** `NEXT_PUBLIC_CHECKOUT_TEST=true` (development builds and `sk_test_` keys only).
 
 ---
 
@@ -3483,6 +3483,20 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 - **API:** `POST /api/account/username-availability` (public, 30 per 10 min per IP), `GET|POST|PUT /api/account/profile` (writes 20 per hour per user), `POST /api/account/password` (5 per 15 min per user). All limiters fail closed.
 - **Rules:** `src/lib/account/profileRules.ts` (shared with the forms) and `usernamePolicy.ts` (reserved and offensive names, server only). Legal text versions are in `src/lib/legal.ts`; change them with the wording.
 - **Privacy:** personal data is never logged; `/account` and `/welcome` are network-only in the service worker; deleting an account removes the row.
+
+---
+
+#### December 17, 2026 — Checkout switched on
+
+**Status:** `CHECKOUT_ENABLED = true` in `src/lib/checkout.ts`; live Stripe (webhook endpoint, portal, `rk_live_` key in SSM) set up by the owner. Run the "First live purchase" checklist in [`docs/stripe-setup.md`](docs/stripe-setup.md) after the deploy.
+
+- **`checkoutAllowed(host)`:** with `NODE_ENV` exactly `development` or `test`, only a test key (`sk_test_` / `rk_test_`) is accepted, so a live key in `.env.local` is refused locally. Anywhere else (production, or an unset or misspelled `NODE_ENV`) only a live key (`sk_live_` / `rk_live_`) is accepted, and only when the request's `Host` header is exactly `travalbee.com`; a production-mode run on localhost is refused even with a live key, and a test key in production is refused. The route answers 503 before any auth, Stripe or database call.
+- **`NEXT_PUBLIC_CHECKOUT_TEST` is gone.** It is no longer read anywhere; `CHECKOUT_UI_ENABLED` simply follows `CHECKOUT_ENABLED`. Setting the constant to `false` is the rollback: 503 from the route and "Coming soon" on every buy button (pricing, dashboard, itinerary, curate).
+- **Webhook:** test-mode events are processed only when `NODE_ENV` is exactly `development` or `test`; otherwise anything with `livemode !== true` is acknowledged and ignored before any database work, and live events are processed. Previously the ignore applied only to production and only while checkout was off.
+- **Revenue page:** the "Payments are currently paused" hint shows only when checkout is off.
+- **Tests:** `scripts/test-checkout-switch.mjs` (replaces `test-checkout-disabled.mjs`) and the production-events test in `scripts/test-billing-pass.mjs`.
+
+---
 
 #### December 17, 2026 — First-party visitor analytics (`/admin/traffic`)
 

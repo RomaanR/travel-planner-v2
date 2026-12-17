@@ -24,9 +24,14 @@ Guests (no account) get 1 trip of up to 3 days per 30 days per IP.
 - **Refunds:** a full refund of a Trip Pass removes its unused trips; a partial one is only recorded. A full refund of the invoice for the current period gives 0 subscription trips; it does **not** cancel the subscription, so cancel it in Stripe as well if access should end.
 - **Disputes:** an open or lost dispute on a Trip Pass removes its unused trips; winning it restores them. Subscription disputes are recorded and logged (`stripe_dispute`); access is unchanged.
 - **One customer per user.** A second subscription is refused (409, the pricing page opens the billing portal). A subscriber can still buy a Trip Pass.
-- **Checkout is off** (`CHECKOUT_ENABLED = false` in `src/lib/checkout.ts`). While it is off, production acknowledges and ignores test-mode events.
+- **Checkout is on** (`CHECKOUT_ENABLED = true` in `src/lib/checkout.ts`; set it to `false` to take paid plans offline: the route answers 503 and every buy button reads "Coming soon"). The checkout route checks the key against where it runs (`checkoutAllowed(host)` in `src/lib/checkout.ts`), before any auth, Stripe or database call:
+  - `NODE_ENV` exactly `development` or `test`: only a test key (`sk_test_` / `rk_test_`). A live key in `.env.local` is refused locally, whatever the host.
+  - anything else (production, or an unset or misspelled `NODE_ENV`): only a live key (`sk_live_` / `rk_live_`), and only when the request's `Host` header is exactly `travalbee.com`. A production-mode run on localhost (`next start`, Docker, `NODE_ENV=production` in a shell) is refused even with a live key, and a test key in production is refused (it would create test customers whose ids poison later live checkouts).
+  - **Never put live keys in `.env.local`.** The live key belongs only in AWS (SSM).
+- **Test and live events.** Test-mode events are processed only when `NODE_ENV` is exactly `development` or `test` (local `stripe listen`). Everywhere else (production or an odd `NODE_ENV`) any event that is not `livemode: true` is acknowledged with `{ received: true, ignored: true }` before any database work: a test event must never grant anything on the live database. Live events are processed.
 
-## One-time setup (live, before turning checkout on)
+## One-time setup (live)
+Done for production unless marked otherwise; keep it as the checklist for a new Stripe account.
 1. **Database first:** see "Before merging to main" above.
 2. **Customer portal:** Settings → Billing → Customer portal → activate; allow cancellation (at period end) and payment-method updates. **Leave plan switching off**, and do not switch a customer's plan in the Stripe Dashboard either: a switch is billed as `subscription_update`, not as a period invoice, so it gives 0 plan trips until the next `subscription_cycle` invoice (up to a year after a switch to Annual). To change plans, cancel and subscribe again once the old period has ended.
 3. **Webhook endpoint:** Developers → Webhooks → add `https://travalbee.com/api/stripe/webhook` with API version `2026-02-25.clover` (matches `src/lib/stripe.ts`) and these events:
@@ -36,8 +41,17 @@ Guests (no account) get 1 trip of up to 3 days per 30 days per IP.
    - `charge.refunded`
    - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`
 4. **Failed payments:** Settings → Billing → Subscriptions and emails → Smart Retries on; after the final retry cancel the subscription (or mark unpaid).
-5. **Environment** (ECS task definition and Secrets Manager): `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `NEXT_PUBLIC_APP_URL=https://travalbee.com`.
-6. Set `CHECKOUT_ENABLED = true` and deploy.
+5. **Environment** (ECS task definition and Secrets Manager): `STRIPE_SECRET_KEY` (the live secret or restricted `rk_live_` key), `STRIPE_WEBHOOK_SECRET` (the live endpoint's signing secret), `NEXT_PUBLIC_APP_URL=https://travalbee.com`.
+6. `CHECKOUT_ENABLED = true` and deploy. Then run the checklist below.
+
+## First live purchase
+Right after the deploy that turns checkout on, with your own account and a real card:
+1. **Before buying:** confirm the live webhook endpoint's signing secret (Developers → Webhooks → the endpoint → Signing secret) matches `STRIPE_WEBHOOK_SECRET` in SSM, and that the running task has picked it up. A mismatch means every delivery gets `400`: the customer is charged but nothing is granted.
+2. Buy a Trip Pass on `/pricing` ($4.99).
+3. In Stripe (live mode) Developers → Webhooks → the endpoint: the first `checkout.session.completed` delivery shows `200`. If it shows `400`, refund the payment, fix the secret and redeploy.
+4. The balance page (`/account`) shows 2 trips.
+5. Refund the payment in the Stripe Dashboard (full refund). The `charge.refunded` delivery shows `200` and the 2 trips disappear from the balance page.
+If step 3 shows anything but `200`, or step 4 or 5 does not change, set `CHECKOUT_ENABLED = false` and deploy while you investigate.
 
 ## Owner test plan (local only)
 
@@ -53,7 +67,7 @@ Nothing here may point at production.
    npx prisma db push    # expect: "already in sync"
    ```
    (Do the `git show` line before this branch is merged; afterwards use the commit before the merge.)
-3. `.env.local`: the **dev** Cognito pool, a **non-production** Upstash Redis, `EMAIL_HASH_PEPPER` (any string), `STRIPE_SECRET_KEY=sk_test_…`, `NEXT_PUBLIC_CHECKOUT_TEST=true`, `NEXT_PUBLIC_APP_URL=http://localhost:3000`. Each generated trip calls the model and Google for real and costs money.
+3. `.env.local`: the **dev** Cognito pool, a **non-production** Upstash Redis, `EMAIL_HASH_PEPPER` (any string), `STRIPE_SECRET_KEY=sk_test_…`, `NEXT_PUBLIC_APP_URL=http://localhost:3000`. Each generated trip calls the model and Google for real and costs money.
 4. In Stripe **test mode**: disable any webhook endpoint that points at travalbee.com, and save the billing portal settings once.
 5. `stripe listen --forward-to localhost:3000/api/stripe/webhook` and put the printed secret in `STRIPE_WEBHOOK_SECRET`.
 6. `npm run dev`. Card `4242 4242 4242 4242`, any future date and CVC.

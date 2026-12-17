@@ -80,8 +80,9 @@ function sessionParams(plan: PlanId, userId: string, customerId: string, baseUrl
 }
 
 export async function POST(req: Request) {
-  // First thing: while checkout is off nothing may reach Stripe or the database.
-  if (!checkoutAllowed()) {
+  // First thing: while checkout is refused (switched off, or a live key outside production) nothing may
+  // reach Stripe or the database.
+  if (!checkoutAllowed(req.headers.get("host"))) {
     return NextResponse.json({ error: "Paid plans are coming soon. Checkout is not available yet." }, { status: 503 });
   }
 

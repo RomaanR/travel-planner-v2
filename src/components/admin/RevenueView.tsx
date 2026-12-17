@@ -2,6 +2,7 @@ import { AdminShell, Badge, Block, DataTable, Empty, Stat, StatGrid } from "@/co
 import {
   formatCount, formatDate, formatMinor, formatPercent, formatUsd, periodLabel, shortId, type Period, type Section,
 } from "@/lib/admin/model";
+import { CHECKOUT_UI_ENABLED } from "@/lib/checkout";
 import type { loadBilling, loadRevenue } from "@/lib/admin/queries";
 
 export type RevenueViewProps = {
@@ -10,7 +11,8 @@ export type RevenueViewProps = {
   billing: Section<Awaited<ReturnType<typeof loadBilling>>>;
 };
 
-const PAUSED = "Payments are currently paused, so zeros are expected.";
+// Only while checkout is switched off; with it on, an empty period just means no payments yet.
+const PAUSED = CHECKOUT_UI_ENABLED ? undefined : "Payments are currently paused, so zeros are expected.";
 
 type Invoice = Awaited<ReturnType<typeof loadBilling>>["unpaid"][number];
 
@@ -64,7 +66,7 @@ export default function RevenueView({ period, revenue, billing }: RevenueViewPro
                 <Stat label="Gross profit" value={formatUsd(r.grossProfit)} tone={tone} />
                 <Stat label="Profit margin" value={formatPercent(r.margin)} tone={r.margin === null ? "ink" : tone} />
               </StatGrid>
-              {r.paidCount + r.passCount === 0 && <p className="font-sans text-xs text-ink-light mt-2">No payments in this period. {PAUSED}</p>}
+              {r.paidCount + r.passCount === 0 && <p className="font-sans text-xs text-ink-light mt-2">No payments in this period.{PAUSED && ` ${PAUSED}`}</p>}
               {others.length > 0 && (
                 <p className="font-sans text-xs text-burnt-orange mt-2">
                   Not included above: {others.map((c) => formatMinor(c.net, c.currency)).join(", ")}.

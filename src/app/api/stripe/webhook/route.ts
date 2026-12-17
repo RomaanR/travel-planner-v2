@@ -5,7 +5,6 @@ import { readBodyLimited } from "@/lib/readBody";
 import type Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { prisma } from "@/lib/db";
-import { CHECKOUT_ENABLED } from "@/lib/checkout";
 import {
   type BillingWrite,
   prepareChargeRefunded,
@@ -94,9 +93,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid signature" }, { status: 400 });
   }
 
-  // While checkout is off in production nothing is sold there, so a test-mode event (from a forgotten
+  // Test-mode events are processed only when NODE_ENV is exactly "development" or "test" (local
+  // `stripe listen`). Everywhere else, including an unset or misspelled NODE_ENV, anything that is not
+  // explicitly live is acknowledged and ignored before any database work: a test event (from a forgotten
   // test endpoint pointing here) must never write a plan or a pass into the live database.
-  if (!CHECKOUT_ENABLED && process.env.NODE_ENV === "production" && event.livemode === false) {
+  const relaxed = process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test";
+  if (!relaxed && event.livemode !== true) {
     return NextResponse.json({ received: true, ignored: true });
   }
 
