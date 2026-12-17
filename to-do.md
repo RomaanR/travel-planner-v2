@@ -6,6 +6,28 @@ Target architecture: [`ARCHITECTURE.md`](ARCHITECTURE.md) · Decisions: [`docs/a
 
 Work on feature branches from clean `main`; never `git add .` in this worktree.
 
+## GCP account move: old Google Cloud account to a new one (started 2026-12-15)
+Goal: run the Maps keys under the new GCP account. **Blocker found 2026-12-15:** the new project cannot enable **Places API (Legacy)**, and the code still depends on it, so the code must move to **Places API (New)** first (item 2). Keep the OLD project's keys live until item 2 is merged and deployed.
+
+1. [ ] **New project + billing**: create the project, link billing, set a budget alert, label `project=travalbee`
+2. [ ] **Migrate the code from Places API (Legacy) to Places API (New)** (blocks the key switch)
+   - [ ] Browser autocomplete: replace the legacy `google.maps.places.Autocomplete` widget in `CurationForm` (destination + hotel inputs), `HeroPlanner`, `SearchBar`, `TailorForm`. Plan: Autocomplete Data API (`AutocompleteSuggestion.fetchAutocompleteSuggestions`) with our own dropdown so the editorial styling is kept (no rounded corners, our fonts). Keep: session tokens, `name || formatted_address` destination rule, hotel `types: lodging` and `exactHotelAddress`, restrict to cities/regions as today
+   - [ ] `src/app/actions/affiliate.ts`: `findplacefromtext` (legacy) becomes `places:searchText` (reuse `src/lib/places.ts`)
+   - [ ] `/api/photo`: drop or gracefully handle legacy `photo_reference` tokens (old saved trips and `PlaceCache.photoReference` rows fall back to the placeholder or are refetched with a New photo name)
+   - [ ] Tests for the new calls; browser QA of every input on desktop and mobile (type a city, pick a result, pick a hotel, error and no-result states); dev, reviewer, qa as usual
+   - [ ] Update the key docs: the old "server key: Places API only" note in `CLAUDE.md` / `docs/aws-infra-requirements.md` is out of date (static maps also needs Maps Static API)
+3. [ ] **Enable APIs on the new project**: Maps JavaScript API, Places API (New), Maps Static API. (Places API Legacy is not needed once item 2 is done)
+4. [ ] **Create two keys**
+   - Browser key (`NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`): HTTP referrers `https://travalbee.com/*`, `https://www.travalbee.com/*`, `https://staging.travalbee.com/*`, `https://preview.travalbee.com/*`, `http://localhost:3000/*`; APIs: Maps JavaScript API, Places API (New)
+   - Server key (`MAPS_SERVER_KEY`): no application restriction (the server sends no referrer); APIs: Places API (New), Maps Static API
+5. [ ] **Quotas and budget**: per-day caps in Google that match the app's own `DAILY_CAPS` (5,000 place lookups, 20,000 photos, 2,000 static maps; the app caps fail open if Redis is down) and a billing alert
+6. [ ] **Switch the keys**
+   - [ ] Server key to SSM: `/travalbee/prod/MAPS_SERVER_KEY` (`scripts/set-aws-secrets.ps1 -Apply -Force` or `aws ssm put-parameter --overwrite`), then restart the ECS task
+   - [ ] Browser key: update the GitHub repository variable `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, then run the Deploy workflow (the key is baked in at build time)
+   - [ ] Local `.env.local`: both keys
+7. [ ] **Verify** on `staging.travalbee.com`: destination and hotel autocomplete, itinerary map, photos (`/api/photo`), static map (`/api/staticmap`), a trip page; check the Google Cloud Metrics page for 4xx per API
+8. [ ] **Retire the old account's keys and project** once the new ones have run cleanly for a few days (also covers the pending "Rotate `MAPS_SERVER_KEY`" item in section 1)
+
 ## Bucket list — remaining (2026-11-02)
 Suggested order: security audit → Stripe → wording (so money flows on a hardened site, and the final copy covers pricing/checkout).
 1. [ ] **Security audit** — auth + ownership on every route/server action; Stripe webhook signature; cron secrets; rate limits and generation cost; input validation / prompt injection; secrets (local `.env.local` points at the production DB); headers; the 4 known Next.js 14 CVEs (blocked on Clerk + Next 15); the new news pages, feeds, search and photo files. Output: ranked findings, fixed / needs decision / accepted.
