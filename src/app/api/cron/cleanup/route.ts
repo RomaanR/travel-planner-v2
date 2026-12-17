@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { isValidCronRequest } from "@/lib/cronAuth";
 import { runInBackground } from "@/lib/background";
 import { prisma } from "@/lib/db";
+import { runCleanupJobs } from "@/lib/cleanupJobs";
 import { logEvent } from "@/lib/log";
 
 export const runtime = "nodejs";
@@ -10,32 +11,12 @@ let running = false;
 
 async function cleanup(): Promise<void> {
   try {
-    const ninetyDaysAgo = new Date();
-    ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-
-    const result = await prisma.placeCache.deleteMany({
-      where: { updatedAt: { lt: ninetyDaysAgo } },
-    });
-
-    // Stripe retries a webhook for at most 3 days, so idempotency rows older than
-    // 30 days can never match a redelivery.
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-    const events = await prisma.stripeEvent.deleteMany({
-      where: { processedAt: { lt: thirtyDaysAgo } },
-    });
-
-    // Deleted accounts leave their cost logs under a hashed-email tombstone ("tomb:...") for the
-    // 30-day free-credit window (src/lib/freeCredits.ts). Past 31 days they are made anonymous.
-    const thirtyOneDaysAgo = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
-    const tombstones = await prisma.costLog.updateMany({
-      where: { userId: { startsWith: "tomb:" }, createdAt: { lt: thirtyOneDaysAgo } },
-      data:  { userId: null },
-    });
-
+    const counts = await runCleanupJobs(prisma, Date.now(), logEvent);
     logEvent("cron_cleanup_complete", {
-      placeCacheDeleted:  result.count,
-      stripeEventsPruned: events.count,
-      tombstonesCleared:  tombstones.count,
+      placeCacheDeleted:  counts.placeCacheDeleted,
+      stripeEventsPruned: counts.stripeEventsPruned,
+      tombstonesCleared:  counts.tombstonesCleared,
+      pageViewsDeleted:   counts.pageViewsDeleted,
     });
   } finally {
     running = false;

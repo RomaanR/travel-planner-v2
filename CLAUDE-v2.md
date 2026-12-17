@@ -972,7 +972,7 @@ Webhook only listens to `checkout.session.completed` — all subscription/invoic
 
 ## 12. Admin Dashboard (`/admin/*`)
 
-Read-only internal dashboard built only from the database. Five server-rendered routes: `/admin/metrics` (overview), `/admin/users`, `/admin/costs`, `/admin/revenue`, `/admin/operations`.
+Read-only internal dashboard built only from the database. Six server-rendered routes: `/admin/metrics` (overview), `/admin/users`, `/admin/costs`, `/admin/revenue`, `/admin/traffic`, `/admin/operations`.
 
 - **Gate (every page, before any query):** `const { userId } = await auth({ checkRevoked: true }); if (!isAdmin(userId)) notFound();` — enforced by `scripts/test-admin.mjs`. Do not move it to a layout, and do not add a `loading.tsx` (it would turn the 404 into a 200).
 - **Code:** pure logic in `src/lib/admin/model.ts`, queries in `src/lib/admin/queries.ts`, views (plain props) in `src/components/admin/`.
@@ -987,6 +987,7 @@ Read-only internal dashboard built only from the database. Five server-rendered 
 - **Generations:** every attempt, failed ones included. Success rate and average cost use the same set.
 - **Revenue:** paid USD invoices net of refunds; gross profit subtracts recorded model and Places cost.
 - **Raw SQL:** normalise date parameters with `::timestamptz AT TIME ZONE 'UTC'`.
+- **Traffic** (`/admin/traffic`, `?range=today|7d|30d|90d`, default 7d): see the changelog entry of December 17, 2026. Its range is not carried to the other tabs.
 
 ---
 
@@ -3482,3 +3483,17 @@ A mobile Lighthouse run on the live site scored SEO 100 and accessibility 96 but
 - **API:** `POST /api/account/username-availability` (public, 30 per 10 min per IP), `GET|POST|PUT /api/account/profile` (writes 20 per hour per user), `POST /api/account/password` (5 per 15 min per user). All limiters fail closed.
 - **Rules:** `src/lib/account/profileRules.ts` (shared with the forms) and `usernamePolicy.ts` (reserved and offensive names, server only). Legal text versions are in `src/lib/legal.ts`; change them with the wording.
 - **Privacy:** personal data is never logged; `/account` and `/welcome` are network-only in the service worker; deleting an account removes the row.
+
+#### December 17, 2026 — First-party visitor analytics (`/admin/traffic`)
+
+**Status:** built and unit-tested; run against a throwaway Postgres only, not deployed. **Apply [`docs/sql/2026-12-analytics.sql`](docs/sql/2026-12-analytics.sql) BEFORE MERGING** (one new table, idempotent). Without it nothing breaks: views are dropped silently (one warning a minute), the dashboard sections show "could not be loaded", and the daily cleanup logs one warning.
+
+- **Collection:** `PageViewTracker` (root layout) sends one beacon per route change to `POST /api/analytics/pageview`: path, referrer origin (first view of a visit only) and the three `utm_*` values. Nothing for `/admin` or `/api`, nothing when `navigator.doNotTrack` is `1`/`yes` or `navigator.globalPrivacyControl` is true. No cookie, no storage. Client logic: `src/lib/pageviewClient.ts`.
+- **Server** (`src/lib/pageviewHandler.ts`, `src/lib/pageview.ts`; the route file only wires them): same-origin `application/json` only (`checkSameOriginJson`), 4 KB body cap, Zod, bots dropped by user agent before any Redis or database call, 60 per minute per IP (`pageviewRatelimit`, fails open), always 204, and the database save gives up after 2 s (`Promise.race`; the query itself is not cancelled). Country from `CloudFront-Viewer-Country` (two letters, else `XX`; `ZZ` is `XX` too); device, browser and OS families from a small in-repo user-agent parser; referrer host only (own site = direct, a value that is not shaped like a dotted host name = `other`).
+- **Paths** are an allowlist (`STATIC_PATHS` and `DYNAMIC_PATHS` in `src/lib/pageview.ts`, checked against the `page.tsx` files under `src/app` by `scripts/test-pageview.mjs`, which fails when a public page is added without updating it): the site's own routes, with `/trips/<x>`, `/shared/<x>` and `/news/<x>` stored as `/trips/[id]`, `/shared/[id]` and `/news/[slug]`. Anything else is `/[other]`; `/admin*` and `/api*` are not stored at all.
+- **Bots:** user agents that do not start `Mozilla/` or `Opera/` (Opera Mini) are dropped, then a token list matched at word edges (so a CUBOT phone is not a bot).
+- **Known limitation:** the endpoint is public, so someone posting directly can still invent referrer hosts or `utm_*` values that look valid; the rate limit and the "top 10" lists bound the effect, and nothing is exposed to visitors. Counts are also inflated by anyone who posts views directly.
+- **Privacy:** `visitorHash` = first 32 hex of sha256(dailySalt + IP + user agent). `dailySalt` is a random value created by the first task to ask each UTC day and kept in Redis (`SET NX`, 48 h, key `travalbee:pageview-salt:<day>`, `src/lib/pageviewSalt.ts`), cached per process. It is not derived from `EMAIL_HASH_PEPPER` or any other secret, so database rows plus the pepper can never recompute it, and it is gone after two days: a person is a different visitor every UTC day. If Redis cannot answer (1 s timeout) the task uses a random salt of its own and retries every minute; in production that logs `pageview_salt_fallback` (at most once a minute), because counts run high while tasks disagree. The IP and user agent are never stored. Privacy and cookie pages describe this; `PRIVACY_VERSION` is 2026-12-17.
+- **Table `PageView`:** indexes `(createdAt)`, `(day, country)`, `(day, path)`. Rows older than 90 days are deleted by `/api/cron/cleanup`, first of its jobs; every cleanup job now has its own try/catch and `cron_cleanup_<job>_failed` warning (`src/lib/cleanupJobs.ts`), so one failure never stops the rest. The route is excluded from the session middleware like `/api/events` and has its own cap in `src/preload/server-preload.cjs`. The WAF has a rate rule for `/api/events` only; none for this path.
+- **Dashboard:** range maths in `src/lib/admin/trafficModel.ts`, queries in `trafficQueries.ts` (all aggregation in SQL, bound parameters). Unique visitors are counted per day and a range sums them; "Views per visitor" is page views per daily visitor (there are no sessions). Sources use each visitor's first view of the day (utm_source, else referrer host, else Direct). "Today" is compared with all of yesterday; the 90-day range shows "n/a: retention is 90 days" instead of a comparison for page-view figures (sign-ups and trips still compare). Sign-ups = `AccountProfile.createdAt`, trips = `Trip.createdAt` (saved trips; guest trips are not saved). The daily chart always shows at least 7 days.
+- **Tests:** `scripts/test-pageview.mjs`, `scripts/test-pageview-salt.mjs`, `scripts/test-cleanup-jobs.mjs`, `scripts/test-admin-traffic.mjs`; `src/components/admin/ui.typecheck.tsx` is a compile-time test of `AdminShell`.

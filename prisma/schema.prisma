@@ -271,3 +271,26 @@ model NewsFeedState {
   lastError     String?
   itemsAdded    Int       @default(0)
 }
+
+// First-party, cookie-less page views for /admin/traffic. No IP, no user agent and no cookie is stored: visitorHash is
+// sha256(daily salt + IP + user agent), so it cannot follow a person from one day to the next. Rows are deleted after
+// 90 days by /api/cron/cleanup. SQL: docs/sql/2026-12-analytics.sql.
+model PageView {
+  id           String   @id @default(uuid())
+  createdAt    DateTime @default(now())
+  day          DateTime @db.Date // UTC day of createdAt
+  path         String // pathname only, ids normalised (/trips/[id], /shared/[id])
+  country      String   @default("XX") // ISO 3166-1 alpha-2 from CloudFront; XX = unknown
+  device       String // desktop | mobile | tablet
+  browser      String
+  os           String
+  referrerHost String? // host only; null = direct or the site itself
+  utmSource    String?
+  utmMedium    String?
+  utmCampaign  String?
+  visitorHash  String // 32 hex characters, rotates every UTC day
+
+  @@index([createdAt])
+  @@index([day, country])
+  @@index([day, path])
+}
