@@ -23,7 +23,7 @@ export default function CookiePolicyPage() {
           <div className="space-y-8 font-sans text-sm text-ink-light leading-relaxed">
             <p>
               <strong className="text-ink">Last updated:</strong>{" "}
-              December 16, 2026
+              December 17, 2026
             </p>
 
             <p>
@@ -175,12 +175,11 @@ export default function CookiePolicyPage() {
                     <strong className="text-ink">Cookies set:</strong> None
                   </p>
                   <p>
-                    We use a privacy-focused analytics tool to understand page traffic and
-                    visitor counts. It is privacy-first by design:
-                    it does not use cookies, does not fingerprint
-                    devices, and does not track users across sites. Data is
-                    aggregated and anonymised. It is fully compliant with GDPR
-                    and CCPA without requiring a consent banner.
+                    We count visits with our own analytics, built without cookies. It
+                    stores nothing in your browser, does not track you across sites, and
+                    cannot recognise you from one day to the next: the anonymous visitor code
+                    it uses changes every day. It honours Do Not Track and Global Privacy
+                    Control. Details are in our Privacy Policy.
                   </p>
                 </div>
               </div>

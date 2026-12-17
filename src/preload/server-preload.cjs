@@ -91,6 +91,7 @@ const VIEWER_LIMIT = positive("BODY_GUARD_VIEWER_LIMIT", 8 * 1024 * KB);
 // must be added here, or it is capped at BODY_GUARD_LIMIT.
 const PATH_LIMITS = new Map([
   ["/api/events", 2 * KB], // the routes enforce the same caps themselves; this stops the bytes earlier
+  ["/api/analytics/pageview", 4 * KB],
   ["/api/support", 16 * KB],
   ["/itinerary", 1024 * KB], // saveTripToDb server action: token up to 900,000 chars (saveToken.ts) plus form framing
   ["/api/stripe/webhook", 512 * KB],

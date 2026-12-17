@@ -106,6 +106,18 @@ export default function PrivacyPage() {
                   <ul className="list-disc pl-5 space-y-1">
                     <li>IP address, browser type, device type, and operating system</li>
                     <li>Request timestamps and pages visited</li>
+                    <li>
+                      Anonymous visit statistics, recorded in our own database without cookies: the
+                      page you viewed (its address without any query string or trip identifier), your
+                      country (derived from your IP address by our network provider), your device
+                      type, browser and operating system (as general families, never the full browser
+                      string), the website that referred you and any campaign tags in the link, and
+                      an anonymous visitor code. The code is a one-way hash of your IP address and
+                      browser details combined with a random secret that is new every day and discarded
+                      after two days, so it cannot link your visits on different days. Your IP address itself is not stored with
+                      these statistics. If your browser sends Do Not Track or Global Privacy
+                      Control, we record nothing
+                    </li>
                     <li>Anonymised first-party usage events (for example a button clicked or an itinerary completed), recorded in our own server logs without your IP address or account identifier &mdash; no cross-site tracking</li>
                     <li>Short-lived security counters, keyed by your user identifier, IP address or a keyed hash of your email address, used to prevent abuse and enforce fair-use limits. They expire automatically, within about two days at most</li>
                     <li>If you create a trip without an account, a counter keyed by a keyed hash of your IP address, kept for 30 days, so that one such trip is offered in any 30 days</li>
@@ -182,7 +194,7 @@ export default function PrivacyPage() {
                 <li>To send you travel ideas and offers by email, only if you asked for them</li>
                 <li>To enforce fair-use limits and prevent abuse of the service</li>
                 <li>To monitor service health, fix errors, and improve quality</li>
-                <li>To display anonymised analytics about overall usage trends</li>
+                <li>To display anonymised analytics about overall usage trends, such as how many people visit, from which countries and from which sites</li>
                 <li>
                   To present hotel and accommodation recommendations and earn affiliate commission
                   if you complete a booking via our links &mdash; this does not affect the price
@@ -282,6 +294,11 @@ export default function PrivacyPage() {
                   automatically deleted within 14 days.
                 </li>
                 <li>
+                  <strong className="text-ink">Visit statistics:</strong>{" "}
+                  the anonymous page-view records described in section 1 are automatically
+                  deleted after 90 days.
+                </li>
+                <li>
                   <strong className="text-ink">Security counters:</strong>{" "}
                   expire automatically, within about two days at most. The one exception is the
                   counter for trips created without an account, which is kept for 30 days.
@@ -318,8 +335,10 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong className="text-ink">Analytics:</strong>{" "}
-                  Our analytics tool uses cookieless, privacy-preserving techniques to measure
-                  aggregate page performance. No cross-site tracking cookies are used.
+                  We measure visits with our own cookieless system. It sets no cookie and stores
+                  no identifier in your browser, honours Do Not Track and Global Privacy Control,
+                  and keeps only the anonymous statistics described in section 1. No cross-site
+                  tracking is used.
                 </li>
               </ul>
               <p className="mt-3">

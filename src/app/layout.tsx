@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Cormorant_Garamond, DM_Sans } from "next/font/google";
 import { Toaster } from "sonner";
 import CookieBanner from "@/components/CookieBanner";
+import PageViewTracker from "@/components/PageViewTracker";
 import ProfileGate from "@/components/account/ProfileGate";
 import { AuthProvider } from "@/lib/auth-client";
 import "./globals.css";
@@ -116,6 +117,7 @@ export default function RootLayout({
           }}
         />
         <CookieBanner />
+        <PageViewTracker />
       </body>
     </html>
   );

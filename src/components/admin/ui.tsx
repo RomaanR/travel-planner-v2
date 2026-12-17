@@ -8,6 +8,7 @@ const TABS = [
   { key: "users",      label: "Users",      href: "/admin/users" },
   { key: "costs",      label: "Costs",      href: "/admin/costs" },
   { key: "revenue",    label: "Revenue",    href: "/admin/revenue" },
+  { key: "traffic",    label: "Traffic",    href: "/admin/traffic" },
   { key: "operations", label: "Operations", href: "/admin/operations" },
 ] as const;
 
@@ -15,10 +16,21 @@ export type AdminTab = (typeof TABS)[number]["key"];
 
 const FOCUS = "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink";
 
-/** Header, tab bar and (when `period` is given) the period selector. */
-export function AdminShell({ tab, title, period, children }: { tab: AdminTab; title: string; period?: Period; children: ReactNode }) {
+/** The other tabs choose among PERIODS; a page with its own choices (Traffic) passes all three of period, periods and param. */
+type PeriodChoice =
+  | { period?: Period; periods?: undefined; param?: undefined }
+  | { period: string; periods: readonly { value: string; label: string }[]; param: string };
+
+/**
+ * Header, tab bar and (when `period` is given) the period selector. A custom choice (Traffic) is not carried
+ * to the other tabs, which only know `period`.
+ */
+export function AdminShell({ tab, title, children, ...choice }: { tab: AdminTab; title: string; children: ReactNode } & PeriodChoice) {
+  const { period } = choice;
+  const periods: readonly { value: string; label: string }[] = choice.periods ?? PERIODS;
+  const param = choice.param ?? "period";
   const current = TABS.find((t) => t.key === tab)!;
-  const query = period ? `?period=${period}` : "";
+  const query = period && param === "period" ? `?period=${period}` : "";
   return (
     <div className="min-h-screen bg-paper">
       <header className="border-b border-ink/10 px-4 md:px-10 pt-6">
@@ -27,10 +39,10 @@ export function AdminShell({ tab, title, period, children }: { tab: AdminTab; ti
           <h1 className="font-serif italic text-4xl md:text-5xl text-ink leading-none">{title}</h1>
           {period && (
             <nav aria-label="Period" className="flex border border-ink/20">
-              {PERIODS.map((p) => (
+              {periods.map((p) => (
                 <Link
                   key={p.value}
-                  href={`${current.href}?period=${p.value}`}
+                  href={`${current.href}?${param}=${p.value}`}
                   aria-current={p.value === period ? "page" : undefined}
                   className={`micro-copy px-3 py-2 ${FOCUS} ${p.value === period ? "bg-ink text-paper" : "text-ink-light hover:text-ink"}`}
                 >

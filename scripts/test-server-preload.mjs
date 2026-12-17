@@ -112,6 +112,8 @@ test("per-path caps: an unlisted path takes at most 64 KB, a small route its own
   assert.equal((await post(srv.port, 100 * 1024, { path: "/api/itinerary-stream" })).destroyed, true);
   assert.equal((await post(srv.port, 3 * 1024, { path: "/api/events" })).destroyed, true, "events is capped at 2 KB");
   assert.equal((await post(srv.port, 2 * 1024, { path: "/api/events" })).status, 200);
+  assert.equal((await post(srv.port, 5 * 1024, { path: "/api/analytics/pageview" })).destroyed, true, "page views are capped at 4 KB");
+  assert.equal((await post(srv.port, 4 * 1024, { path: "/api/analytics/pageview" })).status, 200);
   assert.equal((await post(srv.port, 20 * 1024, { path: "/api/support" })).destroyed, true, "support is capped at 16 KB");
   assert.equal((await post(srv.port, 1_100_000, { path: "/itinerary" })).destroyed, true, "the save action is capped at 1 MiB");
   assert.equal((await post(srv.port, 600 * 1024, { path: "/api/stripe/webhook" })).destroyed, true, "webhooks are capped at 512 KB");
