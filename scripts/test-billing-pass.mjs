@@ -62,7 +62,9 @@ const profile = (await import("../src/app/api/user/profile/route.ts")).GET;
 const { recordGeneration } = await import("../src/lib/credits.ts");
 
 let serial = 0;
-async function deliver(type, object, { id = `evt_${++serial}`, livemode = false } = {}) {
+async function deliver(type, object, opts = {}) {
+  const id = opts.id ?? `evt_${++serial}`;
+  const livemode = "livemode" in opts ? opts.livemode : false; // pass `livemode: undefined` to omit it
   const res = await webhook(new Request("http://localhost/api/stripe/webhook", {
     method: "POST", headers: { "stripe-signature": "sig" }, body: JSON.stringify({ id, type, livemode, data: { object } }),
   }));
@@ -222,24 +224,48 @@ test("subscription invoices still take the invoice path, and a refunded amount o
 
 // ─── Test events in production ────────────────────────────────────────────────
 
-test("production ignores test-mode events while checkout is off, and processes live ones", async () => {
-  reset();
-  intent("pi_1");
-  process.env.NODE_ENV = "production";
-  try {
-    assert.equal((await deliver("checkout.session.completed", session(), { livemode: false })).ignored, true);
-    assert.deepEqual([db.tables.tripPass.length, db.tables.stripeEvent.length], [0, 0]);
-    await deliver("checkout.session.completed", session(), { livemode: true });
-    assert.equal(db.tables.tripPass.length, 1);
-  } finally {
-    process.env.NODE_ENV = "test";
+async function inEnv(NODE_ENV, run) {
+  const saved = process.env.NODE_ENV;
+  process.env.NODE_ENV = NODE_ENV;
+  try { return await run(); } finally { process.env.NODE_ENV = saved; }
+}
+
+test("outside development and test, anything not explicitly live is acknowledged and ignored", async () => {
+  for (const env of ["production", "Production", "prod", "staging", ""]) {
+    for (const livemode of [false, undefined, "true", 1]) {
+      reset();
+      intent("pi_1");
+      const res = await inEnv(env, () => deliver("checkout.session.completed", session(), { livemode }));
+      assert.equal(res.ignored, true, `NODE_ENV=${JSON.stringify(env)} livemode=${livemode}`);
+      assert.deepEqual([db.tables.tripPass.length, db.tables.stripeEvent.length], [0, 0], `NODE_ENV=${JSON.stringify(env)}`);
+    }
+  }
+});
+
+test("live events are processed in production", async () => {
+  for (const env of ["production", "Production", ""]) {
+    reset();
+    intent("pi_1");
+    const res = await inEnv(env, () => deliver("checkout.session.completed", session(), { livemode: true }));
+    assert.equal(res.ignored, undefined, `NODE_ENV=${JSON.stringify(env)}`);
+    assert.equal(db.tables.tripPass.length, 1, `NODE_ENV=${JSON.stringify(env)}`);
+  }
+});
+
+test("test-mode events are processed only in development and test (local stripe listen)", async () => {
+  for (const env of ["development", "test"]) {
+    reset();
+    intent("pi_1");
+    const res = await inEnv(env, () => deliver("checkout.session.completed", session(), { livemode: false }));
+    assert.equal(res.ignored, undefined, env);
+    assert.equal(db.tables.tripPass.length, 1, env);
   }
 });
 
 // ─── Checkout ─────────────────────────────────────────────────────────────────
 
 async function buy(body) {
-  Object.assign(process.env, { NEXT_PUBLIC_CHECKOUT_TEST: "true", STRIPE_SECRET_KEY: "sk_test_123" });
+  process.env.STRIPE_SECRET_KEY = "sk_test_123";
   const res = await checkout(new Request("http://localhost/api/stripe/checkout", { method: "POST", body }));
   return { status: res.status, body: await res.json() };
 }
