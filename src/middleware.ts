@@ -46,6 +46,6 @@ export const config = {
   // and the API routes that need no session (probes, analytics, support form, photo/map proxies, cron,
   // webhooks). This list is mirrored by scripts/test-auth-routes-middleware.mjs.
   matcher: [
-    '/((?!_next|news(?:/|$)|api/auth(?:$|/(?!(?:session|sign-out)$))|sitemap\\.xml$|robots\\.txt$|sw\\.js$|api/(?:health|ready|events|support|photo|staticmap|stripe/webhook|webhooks/[^/]+|cron/[^/]+)$|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|avif|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|txt|xml|webmanifest)).*)',
+    '/((?!_next|news(?:/|$)|api/auth(?:$|/(?!(?:session|sign-out)$))|sitemap\\.xml$|robots\\.txt$|sw\\.js$|api/(?:health|ready|events|analytics/pageview|support|photo|staticmap|stripe/webhook|webhooks/[^/]+|cron/[^/]+)$|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|avif|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|txt|xml|webmanifest)).*)',
   ],
 }

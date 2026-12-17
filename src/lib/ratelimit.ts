@@ -223,6 +223,15 @@ export const eventsRatelimit = new Ratelimit({
   prefix:    "travalbee:events",
 });
 
+// 60 page views per IP per sliding 1-minute window (public, unauthenticated /api/analytics/pageview).
+export const pageviewRatelimit = new Ratelimit({
+  redis,
+  limiter:   Ratelimit.slidingWindow(60, "1 m"),
+  analytics: false,
+  timeout:   LIMIT_TIMEOUT_MS,
+  prefix:    "travalbee:pageview",
+});
+
 // 10 checkout sessions per user per hour.
 export const checkoutRatelimit = new Ratelimit({
   redis,
