@@ -261,13 +261,14 @@ data "aws_iam_policy_document" "task" {
     resources = [var.ses_identity_arn]
   }
 
-  // Account deletion and "sign out everywhere". SignUp, InitiateAuth, ConfirmSignUp, ForgotPassword and RevokeToken
-  // are unauthenticated calls (they carry SECRET_HASH) and need no IAM.
+  // Account deletion, "sign out everywhere" and the admin Users table emails (ListUsers finds Google users by sub).
+  // SignUp, InitiateAuth, ConfirmSignUp, ForgotPassword and RevokeToken are unauthenticated calls (they carry
+  // SECRET_HASH) and need no IAM.
   dynamic "statement" {
     for_each = var.cognito_user_pool_arn == null ? [] : [var.cognito_user_pool_arn]
     content {
       sid       = "CognitoAdminOwnPool"
-      actions   = ["cognito-idp:AdminDeleteUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminGetUser"]
+      actions   = ["cognito-idp:AdminDeleteUser", "cognito-idp:AdminUserGlobalSignOut", "cognito-idp:AdminGetUser", "cognito-idp:ListUsers"]
       resources = [statement.value]
     }
   }

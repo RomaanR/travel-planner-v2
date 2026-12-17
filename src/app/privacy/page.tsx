@@ -191,6 +191,7 @@ export default function PrivacyPage() {
                 <li>To save and retrieve your itineraries when you are signed in</li>
                 <li>To authenticate your identity and manage your account session</li>
                 <li>To address you by name, show your username on your account, and contact you about your account</li>
+                <li>For our administrator to see the email addresses of accounts in our admin tools, read from our sign-in provider, to support users and manage accounts</li>
                 <li>To send you travel ideas and offers by email, only if you asked for them</li>
                 <li>To enforce fair-use limits and prevent abuse of the service</li>
                 <li>To monitor service health, fix errors, and improve quality</li>
