@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db";
 import UsersView from "@/components/admin/UsersView";
 import { loadTripStats, loadUsersTable } from "@/lib/admin/queries";
 import { adminSections } from "@/lib/admin/sections";
+import type { EmailLookup } from "@/lib/admin/userEmails";
+import { lookupUserEmails } from "@/lib/admin/userEmailsServer";
 
 export const dynamic = "force-dynamic";
 
@@ -20,5 +22,8 @@ export default async function AdminUsersPage() {
     section("users_table", () => loadUsersTable(prisma, new Date())),
   ]);
 
-  return <UsersView trips={trips} users={users} />;
+  // Emails are read live from Cognito for the rows shown; a failure only changes a cell, never the page.
+  const emails = users.ok ? await lookupUserEmails(users.data.map((u) => u.id)).catch(() => new Map<string, EmailLookup>()) : new Map<string, EmailLookup>();
+
+  return <UsersView trips={trips} users={users} emails={emails} />;
 }
